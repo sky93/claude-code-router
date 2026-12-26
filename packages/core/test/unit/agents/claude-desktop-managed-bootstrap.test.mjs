@@ -1,0 +1,84 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { buildDesktopManagedInferenceModels, createDesktopManagedBootstrapResponse } from "@ccr/core/agents/claude-app/managed-bootstrap.ts";
+import { resolveClaudeAppGatewayRouteModel } from "@ccr/core/agents/claude-app/gateway-routes.ts";
+import { createDefaultAppConfig } from "@ccr/core/config/default-config.ts";
+import { createClaudeCliBootstrapResponse, createGatewayModelsResponse } from "@ccr/core/gateway/features/model-discovery.ts";
+import { profileApiKeyId } from "@ccr/core/profiles/api-key.ts";
+
+function fixture() {
+  const config = createDefaultAppConfig();
+  const profile = {
+    ...config.profile.profiles[0],
+    agent: "claude-code", availableModels: ["Provider/long"], enabled: true,
+    id: "desktop-example", model: "Provider/custom", name: "Desktop", surface: "app"
+  };
+  const apiKey = { id: profileApiKeyId(profile), key: "desktop-profile-key", createdAt: new Date(0).toISOString() };
+  config.APIKEY = "global-key";
+  config.APIKEYS = [apiKey];
+  config.profile = { ...config.profile, enabled: true, profiles: [profile] };
+  config.Providers = [{
+    name: "Provider", api_key: "upstream-provider-key", type: "openai_chat_completions",
+    models: ["hidden", "long", "custom"],
+    modelMetadata: {
+      custom: { contextWindow: 922_000, contextWindowPinned: true, desktopBehavesAs: "claude-sonnet-5", desktopMaxEffort: "xhigh" },
+      long: { contextWindow: 1_048_576, contextWindowPinned: true }
+    }
+  }];
+  return { config, profile, apiKey };
+}
+
+const endpoint = "https://gateway.example.test";
+
+test("managed bootstrap emits the profile default first, filters models and preserves routing IDs", () => {
+  const { config, profile, apiKey } = fixture();
+  const result = createDesktopManagedBootstrapResponse(config, apiKey, `${endpoint}/`);
+  assert.equal(result.status, 200);
+  const { body } = result;
+  assert.equal(body.inferenceGatewayBaseUrl, endpoint);
+  assert.equal(body.inferenceGatewayApiKey, apiKey.key);
+  assert.equal(body.inferenceGatewayAuthScheme, "bearer");
+  assert.doesNotMatch(JSON.stringify(body), /global-key|upstream-provider-key|Provider\/hidden/);
+  assert.deepEqual(body.inferenceModels.map(({ labelOverride }) => labelOverride), ["Provider/Custom Model", "Provider/long"]);
+  const [custom, long] = body.inferenceModels;
+  assert.equal(custom.behavesAs, "claude-sonnet-5");
+  assert.equal(custom.maxEffort, "xhigh");
+  assert.equal(custom.supports1m, undefined);
+  assert.equal(long.supports1m, true);
+  assert.equal(long.prefer1m, true);
+  assert.equal(resolveClaudeAppGatewayRouteModel(custom.name, config), "Provider/custom");
+  assert.equal(resolveClaudeAppGatewayRouteModel(`${long.name}[1m]`, config), "Provider/long");
+  const longDefault = buildDesktopManagedInferenceModels(config, {
+    ...profile, model: "Provider/long[1m]", availableModels: ["Provider/long", "Provider/custom"]
+  });
+  assert.equal(longDefault[0].prefer1m, true);
+  assert.equal(longDefault.filter((model) => resolveClaudeAppGatewayRouteModel(model.name, config) === "Provider/long").length, 1);
+});
+
+test("managed bootstrap requires an HTTPS URL and an enabled Desktop-capable profile key", () => {
+  const { config, profile, apiKey } = fixture();
+  for (const url of ["", "http://gateway.example.test", "https://name:secret@gateway.example.test", `${endpoint}?key=secret`, `${endpoint}#fragment`]) {
+    assert.equal(createDesktopManagedBootstrapResponse(config, apiKey, url).status, 404);
+  }
+  assert.equal(createDesktopManagedBootstrapResponse(config, undefined, endpoint).status, 401);
+  assert.equal(createDesktopManagedBootstrapResponse(config, { ...apiKey, id: "global" }, endpoint).status, 403);
+  for (const change of [{ enabled: false }, { agent: "codex" }, { surface: "cli" }]) {
+    config.profile.profiles = [{ ...profile, ...change }];
+    assert.equal(createDesktopManagedBootstrapResponse(config, apiKey, endpoint).status, 403);
+  }
+});
+
+test("managed advice does not leak into model discovery or change the custom model's exact context metadata", () => {
+  const { config, apiKey } = fixture();
+  const result = createDesktopManagedBootstrapResponse(config, apiKey, endpoint);
+  assert.equal(result.status, 200);
+  const custom = result.body.inferenceModels[0];
+  const models = createGatewayModelsResponse(config, { "user-agent": "claude-cli/2.1.0" }, apiKey);
+  const advertised = models.data.find(({ id }) => id === custom.name);
+  assert.equal(advertised.max_input_tokens, 922_000);
+  assert.equal(advertised.behavesAs, undefined);
+  assert.equal(advertised.maxEffort, undefined);
+  const cli = createClaudeCliBootstrapResponse(config, apiKey);
+  assert.equal(cli.auto_compact_windows[custom.name], 922_000);
+  assert.equal(cli.inferenceModels, undefined);
+});

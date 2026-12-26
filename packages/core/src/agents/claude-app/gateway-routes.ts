@@ -1,4 +1,4 @@
-import type { AppConfig } from "@ccr/core/contracts/app";
+import type { AppConfig, ClaudeDesktopEffortLevel } from "@ccr/core/contracts/app";
 import { availableGatewayModelIds, effectiveContextWindowPercentFor, normalizeProfileScopeValue } from "@ccr/core/contracts/app";
 import { findModelCatalogEntry, findProviderModelCatalogEntry, type ModelCatalogEntry } from "@ccr/core/gateway/model-catalog";
 import { modelRegistryForConfig } from "@ccr/core/routing/model-registry";
@@ -23,6 +23,9 @@ export type ClaudeAppGatewayModelRouteOptions = {
 };
 
 export type ClaudeAppGatewayInferenceModel = {
+  behavesAs?: string;
+  maxEffort?: ClaudeDesktopEffortLevel;
+  prefer1m?: true;
   labelOverride: string;
   name: string;
   supports1m?: true;

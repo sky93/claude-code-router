@@ -23,8 +23,39 @@ Nginx routes:
 | --- | --- |
 | `/` and `/pages/home/index.html` | Browser management UI. `/` redirects to the page and keeps a `ccr_web_token` query parameter if the request has one. The token is never added by Nginx. |
 | `/api/ccr/rpc` | Authenticated management RPC. |
+| `/api/ccr/desktop/bootstrap` | Optional, authenticated Claude Desktop managed configuration. |
 | `/health` | Gateway health, not container/UI health. It can return `502` until a provider and model are configured and the gateway starts. |
 | `/v1/*`, `/v1beta/*`, `/messages`, `/chat/completions`, `/responses`, `/interactions`, `/mcp/*` | Supported model and MCP gateway requests. |
+
+## Claude Desktop managed configuration (experimental)
+
+Set `CCR_DESKTOP_BOOTSTRAP_GATEWAY_URL` to the **public HTTPS URL of this CCR gateway** in the container environment. Without it, CCR does not serve a bootstrap configuration. Do not set it to an upstream provider URL: Desktop sends the returned CCR key there.
+
+In Claude Desktop, import this bootstrap configuration into a separate test profile via **Developer → Configure Third-Party Inference… → Import configuration**:
+
+```json
+{
+  "bootstrapUrl": "https://gateway.example.com/api/ccr/desktop/bootstrap",
+  "bootstrapHeaders": { "Authorization": "Bearer YOUR_DESKTOP_PROFILE_KEY" }
+}
+```
+
+Use a CCR key assigned to an enabled Desktop-capable Claude Code profile (App or Auto entry mode). The response contains that same caller key for inference and the full model list allowed by the profile; it does not return provider keys or the management token. Keep the import private and do not cache bootstrap responses at a reverse proxy or CDN. The import is a one-time setup: subsequent model lists come from CCR. See [Anthropic's Desktop bootstrap documentation](https://claude.com/docs/third-party/claude-desktop/bootstrap).
+
+Optionally declare Desktop effort hints in a provider's `modelMetadata` entry (use the actual upstream model ID as the key):
+
+```json
+{
+  "modelMetadata": {
+    "my-sonnet-alias": {
+      "desktopBehavesAs": "claude-sonnet-5",
+      "desktopMaxEffort": "xhigh"
+    }
+  }
+}
+```
+
+These hints affect only the managed list, not request routing or `/v1/models`. `desktopBehavesAs` makes the client inherit the named Claude model's capabilities and limits; use it for an equivalent deployment, and verify both context size and effort forwarding in a new Desktop session. Do not use it to imply 1M context for a smaller deployment. The managed bootstrap schema has no exact numeric context field: `/v1/models` and the existing CLI bootstrap still publish CCR's configured values, but some Desktop builds use their own 200K default for custom gateway IDs. Verify with `/context`; a client-side session override may be required.
 
 ## Quick Start With Compose
 

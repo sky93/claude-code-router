@@ -235,6 +235,9 @@ export type ProviderModelOpenRouterDiscountRoutingConfig = {
   respectExistingProviderOrder?: boolean;
 };
 
+export const CLAUDE_DESKTOP_EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
+export type ClaudeDesktopEffortLevel = typeof CLAUDE_DESKTOP_EFFORT_LEVELS[number];
+
 export type ProviderModelMetadata = {
   additionalSpeedTiers?: unknown[];
   capabilities?: ProviderModelCapabilities;
@@ -242,6 +245,9 @@ export type ProviderModelMetadata = {
   contextWindow?: number;
   defaultReasoningLevel?: string | null;
   defaultReasoningSummary?: string;
+  /** Opt-in Desktop identity hint; does not change the model CCR routes to. */
+  desktopBehavesAs?: string;
+  desktopMaxEffort?: ClaudeDesktopEffortLevel;
   effectiveContextWindowPercent?: number;
   maxContextWindow?: number;
   maxOutputTokens?: number;
