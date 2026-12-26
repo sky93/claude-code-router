@@ -44,6 +44,10 @@ test("managed bootstrap emits the profile default first, filters models and pres
   assert.equal(custom.behavesAs, "claude-sonnet-5");
   assert.equal(custom.maxEffort, "xhigh");
   assert.equal(custom.supports1m, undefined);
+  const invalidLongDefault = buildDesktopManagedInferenceModels(config, { ...profile, model: "Provider/custom[1m]" });
+  assert.equal(invalidLongDefault[0].supports1m, undefined);
+  assert.equal(invalidLongDefault[0].prefer1m, undefined);
+  assert.equal(invalidLongDefault[0].name.includes("[1m]"), false);
   assert.equal(long.supports1m, true);
   assert.equal(long.prefer1m, true);
   assert.equal(resolveClaudeAppGatewayRouteModel(custom.name, config), "Provider/custom");
