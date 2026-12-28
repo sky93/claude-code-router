@@ -27,6 +27,7 @@ import {
 } from "@ccr/core/gateway/core-runtime/router-plugin-contract";
 import { GatewayRequestPipeline } from "@ccr/core/gateway/request/pipeline";
 import { GatewayHttpRequestHandler } from "@ccr/core/gateway/http/request-handler";
+import { dispatchGuardrailReview } from "@ccr/core/gateway/guardrail/dispatch";
 import { gatewayRuntimeConfigRevision } from "@ccr/core/gateway/runtime-config-control";
 import { shouldRestartGatewayForRuntimeConfigChange } from "@ccr/core/gateway/runtime-change";
 import { RouteScriptRuntime } from "@ccr/core/routing/route-script-runtime";
@@ -97,7 +98,12 @@ class GatewayService {
     requestRuntimeConfigReload: (expectedRevision, forceRestart) => {
       this.schedulePersistedRuntimeConfigReload(expectedRevision, forceRestart);
     },
-    replayContextArchive: (input) => this.requestPipeline.replayContextArchive(input)
+    replayContextArchive: (input) => this.requestPipeline.replayContextArchive(input),
+    dispatchGuardrailReview: (input) => dispatchGuardrailReview({
+      ...input,
+      coreAuthToken: this.coreAuthToken,
+      coreEndpoint: this.status.coreEndpoint
+    })
   });
 
   private readonly requestPipeline = new GatewayRequestPipeline({
@@ -739,6 +745,8 @@ function singleGatewayRuntimeBlockers(config: AppConfig, options: SingleGatewayR
   blockers.push(...unifiedServerFallbackFeatureBlockers(config));
   if (hasActiveRouterFallback(config)) blockers.push("router-fallback");
   if (config.mediaTools.enabled) blockers.push("media-tools");
+  // Keep the wrapper's dedicated-key restriction even when reviews are disabled.
+  if (config.guardrail) blockers.push("guardrail");
   if (browserAutomationMcpEnabled(config)) blockers.push("browser-automation-mcp");
   if ((options.hasGatewayRoutes ?? (() => pluginService.hasGatewayRoutes()))()) blockers.push("plugin-gateway-routes");
   if ((options.hasGatewayRequestTransforms ?? (() => pluginService.hasGatewayRequestTransforms({ includeBuiltIns: false })))()) {

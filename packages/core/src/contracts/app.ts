@@ -1847,6 +1847,14 @@ export type BotGatewayQrWindowCloseResult = {
   closed: boolean;
 };
 
+export type GuardrailConfig = {
+  enabled: boolean;
+  models: string[];
+  timeout_ms: number;
+  max_summary_chars: number;
+  client_key_id?: string;
+};
+
 export type AppConfig = {
   /** Revision returned by getConfig; required when replacing existing settings. */
   configRevision?: string;
@@ -1864,6 +1872,7 @@ export type AppConfig = {
   botGateway: BotGatewayRuntimeConfig;
   contextArchive: ContextArchiveConfig;
   gateway: GatewayRuntimeConfig;
+  guardrail?: GuardrailConfig;
   mediaTools: MediaToolsConfig;
   launchAtLogin: boolean;
   observability: ObservabilityConfig;

@@ -849,6 +849,22 @@ function pickConfig(value: Partial<AppConfig>): LoadedAppConfig {
   if (contextArchive) {
     config.contextArchive = contextArchive;
   }
+  if (isObject(value.guardrail)) {
+    const guardrail = value.guardrail;
+    const bounded = (number: unknown, fallback: number, maximum: number) =>
+      typeof number === "number" && Number.isInteger(number) && number > 0 ? Math.min(number, maximum) : fallback;
+    const keyId = typeof guardrail.client_key_id === "string" ? guardrail.client_key_id.trim() : "";
+    config.guardrail = {
+      enabled: guardrail.enabled === true,
+      models: Array.isArray(guardrail.models)
+        ? [...new Set(guardrail.models.filter((item): item is string => typeof item === "string")
+          .map((item) => item.trim()).filter((item) => item && item.length <= 300))].slice(0, 10)
+        : [],
+      timeout_ms: bounded(guardrail.timeout_ms, 4000, 30_000),
+      max_summary_chars: bounded(guardrail.max_summary_chars, 2000, 8000),
+      ...(keyId ? { client_key_id: keyId } : {})
+    };
+  }
   if (typeof value.autoStart === "boolean") {
     config.autoStart = value.autoStart;
   }

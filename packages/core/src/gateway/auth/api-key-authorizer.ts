@@ -20,7 +20,8 @@ type ConfiguredApiKeyOptions = {
 export async function authorize(
   request: IncomingMessage,
   response: ServerResponse,
-  config: AppConfig
+  config: AppConfig,
+  options: { guardrail?: boolean } = {}
 ): Promise<ApiKeyAuthorizationResult> {
   let apiKeys = await configuredApiKeys(config);
   if (apiKeys.length === 0) {
@@ -43,11 +44,21 @@ export async function authorize(
       sendJson(response, 401, { error: { message: "API key is expired." } });
       return { ok: false };
     }
+    const dedicated = isDedicatedGuardrailKey(config, apiKey);
+    if (dedicated !== (options.guardrail === true)) {
+      sendJson(response, 403, { error: { message: "API key is not authorized for this endpoint." } });
+      return { ok: false };
+    }
     return { ok: true, apiKey };
   }
 
   sendJson(response, 401, { error: { message: token ? "Invalid API key." : "API key is missing." } });
   return { ok: false };
+}
+
+function isDedicatedGuardrailKey(config: AppConfig, apiKey: ApiKeyConfig): boolean {
+  return config.guardrail !== undefined && apiKey.key !== config.APIKEY &&
+    apiKey.id === (config.guardrail.client_key_id ?? "claude-guard");
 }
 
 export async function resolveApiKeyFromHeaders(
@@ -100,7 +111,7 @@ export async function exchangeClaudeCodeWifToken(
     apiKeys = await configuredApiKeys(config, { ...options, refresh: true });
     apiKey = findApiKeyByToken(apiKeys, assertion);
   }
-  if (!apiKey || isApiKeyExpired(apiKey)) {
+  if (!apiKey || isApiKeyExpired(apiKey) || isDedicatedGuardrailKey(config, apiKey)) {
     return oauthTokenError(401, "invalid_grant", "Claude Code WIF assertion is invalid or expired.");
   }
 
