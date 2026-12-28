@@ -1,7 +1,7 @@
 import { createContext, useContext, useMemo } from "react";
 import { translateErrorMessage } from "@ccr/core/contracts/i18n";
 
-type NavigationId = "onboarding" | "overview" | "observability" | "api-keys" | "server" | "profile" | "networking" | "logs" | "providers" | "models" | "routing" | "virtual-models" | "extensions";
+type NavigationId = "onboarding" | "overview" | "observability" | "api-keys" | "server" | "profile" | "networking" | "logs" | "providers" | "models" | "routing" | "guardrails" | "virtual-models" | "extensions";
 type ResolvedLanguage = "en" | "zh";
 
 export type AppCopy = {
@@ -119,6 +119,7 @@ export const appCopy: Record<ResolvedLanguage, AppCopy> = {
       providers: "Providers",
       models: "Models",
       routing: "Global Routing",
+      guardrails: "Guardrails",
       server: "Server",
       "virtual-models": "Fusion"
     },
@@ -753,6 +754,7 @@ export const appCopy: Record<ResolvedLanguage, AppCopy> = {
       providers: "供应商",
       models: "模型",
       routing: "全局路由",
+      guardrails: "安全护栏",
       server: "服务",
       "virtual-models": "Fusion"
     },

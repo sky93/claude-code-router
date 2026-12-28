@@ -13,10 +13,16 @@ Build and run this CCR checkout. Merge this block into its top-level app config 
     "timeout_ms": 4000,
     "models": ["provider-a/gpt-sol", "provider-b/deepseek", "provider-c/gemini"],
     "max_summary_chars": 2000,
-    "client_key_id": "claude-guard"
+    "client_key_id": "claude-guard",
+    "reviewer_instructions": "Also flag unexpected external uploads.",
+    "suspicious_tool_action": "ask"
   }
 }
 ```
+
+You can manage these settings in **Setup → Guardrails**. The dashboard lets you select and reorder reviewers, inspect the locked system prompt, add supplemental instructions, and test a draft without saving it. Use a synthetic sample: a test calls the selected upstream reviewer and can incur inference costs. Never paste real credentials in the test or instructions.
+
+For a `SUSPICIOUS` tool call, choose **Ask** (default) or **Deny**. Upgrade the Go binary on each client for it to honor **Deny**; older binaries still ask. `UNSURE` and failures always ask before a tool call and block prompt submission, `SUSPICIOUS` always blocks prompt submission, clear local violations always deny or block, and `OK` never changes normal permissions.
 
 Replace the example selectors with enabled, configured `provider/model` pairs. CCR tries them in order using its own provider credentials and protocol conversion. Each attempt has its own deadline, including reading the model response. With three 4-second attempts, use a client timeout of about 13–14 seconds if you want to wait for the full chain; the 5-second example below favors a quicker ask/block on failure. Pick responsive reviewers that accept deterministic sampling. If a provider rejects the review request or sends an invalid verdict, CCR tries the next model, not the normal chat fallback chain.
 

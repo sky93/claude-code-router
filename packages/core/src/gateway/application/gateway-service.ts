@@ -28,6 +28,8 @@ import {
 import { GatewayRequestPipeline } from "@ccr/core/gateway/request/pipeline";
 import { GatewayHttpRequestHandler } from "@ccr/core/gateway/http/request-handler";
 import { dispatchGuardrailReview } from "@ccr/core/gateway/guardrail/dispatch";
+import { testGuardrailReview as reviewGuardrail } from "@ccr/core/gateway/guardrail/review";
+import type { GuardrailReviewResult, GuardrailTestRequest } from "@ccr/core/contracts/app";
 import { gatewayRuntimeConfigRevision } from "@ccr/core/gateway/runtime-config-control";
 import { shouldRestartGatewayForRuntimeConfigChange } from "@ccr/core/gateway/runtime-change";
 import { RouteScriptRuntime } from "@ccr/core/routing/route-script-runtime";
@@ -425,6 +427,18 @@ class GatewayService {
         ? gatewayNetworkEndpoints(this.config.gateway.host, this.config.gateway.port)
         : this.status.networkEndpoints
     };
+  }
+
+  async testGuardrailReview(config: AppConfig, request: GuardrailTestRequest): Promise<GuardrailReviewResult> {
+    const status = this.getStatus();
+    if (status.state !== "running" || !this.coreAuthToken || !status.coreEndpoint || status.gatewayManagedExternally) {
+      throw new Error("Start the managed CCR gateway before testing a guardrail reviewer.");
+    }
+    return reviewGuardrail(config, request, (input) => dispatchGuardrailReview({
+      ...input,
+      coreAuthToken: this.coreAuthToken,
+      coreEndpoint: status.coreEndpoint
+    }));
   }
 
   async updateConfig(config: AppConfig): Promise<void> {

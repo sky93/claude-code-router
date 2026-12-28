@@ -40,11 +40,12 @@ type reviewRequest struct {
 }
 
 type reviewResponse struct {
-	Verdict   string `json:"verdict"`
-	Risk      string `json:"risk"`
-	Reason    string `json:"reason"`
-	ModelUsed string `json:"model_used"`
-	LatencyMS int64  `json:"latency_ms"`
+	Verdict    string `json:"verdict"`
+	Risk       string `json:"risk"`
+	Reason     string `json:"reason"`
+	ModelUsed  string `json:"model_used"`
+	LatencyMS  int64  `json:"latency_ms"`
+	ToolAction string `json:"tool_action,omitempty"`
 }
 
 func openPrivateRegular(path string, appendMode bool) (*os.File, error) {
@@ -178,7 +179,8 @@ func review(cfg config, payload reviewRequest) (reviewResponse, error) {
 	}
 	var wire struct {
 		reviewResponse
-		LatencyMS *int64 `json:"latency_ms"`
+		LatencyMS  *int64          `json:"latency_ms"`
+		ToolAction json.RawMessage `json:"tool_action"`
 	}
 	if err := readJSON(resp.Body, maxReviewReply, &wire); err != nil {
 		return result, err
@@ -187,6 +189,14 @@ func review(cfg config, payload reviewRequest) (reviewResponse, error) {
 	if !oneOf(result.Verdict, "OK", "SUSPICIOUS", "UNSURE") || !oneOf(result.Risk, "low", "medium", "high") ||
 		strings.TrimSpace(result.Reason) == "" || strings.TrimSpace(result.ModelUsed) == "" || wire.LatencyMS == nil || *wire.LatencyMS < 0 {
 		return result, errors.New("classifier returned a malformed verdict")
+	}
+	// Old gateways omit tool_action. If present, it must match the event and
+	// verdict; never let malformed policy metadata turn even OK into a pass.
+	if wire.ToolAction != nil && (json.Unmarshal(wire.ToolAction, &result.ToolAction) != nil ||
+		payload.Event != preToolUse ||
+		!(result.Verdict == "SUSPICIOUS" && oneOf(result.ToolAction, "ask", "deny") ||
+			result.Verdict == "UNSURE" && result.ToolAction == "ask")) {
+		return result, errors.New("classifier returned an invalid tool action")
 	}
 	result.LatencyMS = *wire.LatencyMS
 	return result, nil

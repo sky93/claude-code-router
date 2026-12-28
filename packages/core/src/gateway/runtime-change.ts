@@ -17,7 +17,7 @@ function runtimeGatewayConfigSignature(config: AppConfig): string {
     agent: config.agent,
     contextArchive: config.contextArchive,
     gateway: config.gateway,
-    guardrail: config.guardrail,
+    guardrail: Boolean(config.guardrail),
     mediaTools: config.mediaTools,
     observability: {
       agentAnalysis: config.observability.agentAnalysis,

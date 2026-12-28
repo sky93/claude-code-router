@@ -1853,6 +1853,24 @@ export type GuardrailConfig = {
   timeout_ms: number;
   max_summary_chars: number;
   client_key_id?: string;
+  reviewer_instructions?: string;
+  suspicious_tool_action?: "ask" | "deny";
+};
+
+export type GuardrailTestRequest = {
+  guardrail: GuardrailConfig;
+  event: "PreToolUse" | "UserPromptSubmit";
+  tool_name?: string;
+  summary: string;
+};
+
+export type GuardrailReviewResult = {
+  verdict: "OK" | "SUSPICIOUS" | "UNSURE";
+  risk: "low" | "medium" | "high";
+  reason: string;
+  model_used: string;
+  latency_ms: number;
+  tool_action?: "ask" | "deny";
 };
 
 export type AppConfig = {

@@ -18,6 +18,7 @@ import { normalizeGrokProviderAccountConfig, normalizeGrokProviderMediaCapabilit
 import { removeOpenCodeProviderAccountConfig } from "@ccr/core/agents/local-providers/opencode";
 import { CLAUDE_CODE_DEFAULT_ENV, CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY_ENV, CLAUDE_DESIGN_PLUGIN_ID, CLAUDE_SHIP_PLUGIN_ID, DEFAULT_TRAY_COMPONENT_VARIANTS, GATEWAY_PLUGIN_PERMISSION_IDS, GATEWAY_PLUGIN_SURFACE_IDS, OVERVIEW_WIDGET_SIZE_VALUES, ROUTER_FALLBACK_MAX_RETRY_COUNT, ROUTER_SCRIPT_API_VERSION, ROUTER_SCRIPT_DEFAULT_TIMEOUT_MS, ROUTER_SCRIPT_MAX_TIMEOUT_MS, TRAY_SINGLETON_WIDGET_TYPES, TRAY_TOP_WIDGET_TYPES, TRAY_WINDOW_MODULE_IDS, enforceSingleEnabledGlobalProfilePerAgent, isEnabledGlobalProfile, knownGatewayPluginDefaultApps, knownGatewayPluginDefaultPermissions, knownGatewayPluginDefaultSurfaces } from "@ccr/core/contracts/app";
 import { createDefaultAppConfig } from "@ccr/core/config/default-config";
+import { normalizeGuardrailConfig } from "@ccr/core/config/guardrail";
 import { maxRequestLogBodyBytes } from "@ccr/core/observability/request-log-limits";
 import { findProviderPresetByBaseUrl, primaryProviderPresetEndpoint, providerApiKeySafetyIssue, providerEndpointCanReceiveProviderApiKey } from "@ccr/core/providers/presets/index";
 import { isDesktopAppRuntime } from "@ccr/core/runtime/desktop-app";
@@ -849,22 +850,8 @@ function pickConfig(value: Partial<AppConfig>): LoadedAppConfig {
   if (contextArchive) {
     config.contextArchive = contextArchive;
   }
-  if (isObject(value.guardrail)) {
-    const guardrail = value.guardrail;
-    const bounded = (number: unknown, fallback: number, maximum: number) =>
-      typeof number === "number" && Number.isInteger(number) && number > 0 ? Math.min(number, maximum) : fallback;
-    const keyId = typeof guardrail.client_key_id === "string" ? guardrail.client_key_id.trim() : "";
-    config.guardrail = {
-      enabled: guardrail.enabled === true,
-      models: Array.isArray(guardrail.models)
-        ? [...new Set(guardrail.models.filter((item): item is string => typeof item === "string")
-          .map((item) => item.trim()).filter((item) => item && item.length <= 300))].slice(0, 10)
-        : [],
-      timeout_ms: bounded(guardrail.timeout_ms, 4000, 30_000),
-      max_summary_chars: bounded(guardrail.max_summary_chars, 2000, 8000),
-      ...(keyId ? { client_key_id: keyId } : {})
-    };
-  }
+  const guardrail = normalizeGuardrailConfig(value.guardrail);
+  if (guardrail) config.guardrail = guardrail;
   if (typeof value.autoStart === "boolean") {
     config.autoStart = value.autoStart;
   }

@@ -121,13 +121,32 @@ func TestParseAndLocalOutcomes(t *testing.T) {
 
 func TestReviewOutcomesAndFailures(t *testing.T) {
 	validOK := `{"verdict":"OK","risk":"low","reason":"Routine fixture","model_used":"fixture-model","latency_ms":0}`
+	validSuspicious := `{"verdict":"SUSPICIOUS","risk":"high","reason":"Do not show fixture-classifier-only","model_used":"fixture-model","latency_ms":4}`
+	validUnsure := `{"verdict":"UNSURE","risk":"medium","reason":"Check fixture","model_used":"fixture-model","latency_ms":1}`
+	withAction := func(response, action string) string {
+		return strings.TrimSuffix(response, "}") + `,"tool_action":` + action + "}"
+	}
 	for _, tc := range []struct {
 		name, event, response, decision, status string
 		statusCode, timeoutMS                   int
 	}{
 		{"OK remains silent", preToolUse, validOK, "", "OK", 200, 5000},
-		{"SUSPICIOUS asks", preToolUse, `{"verdict":"SUSPICIOUS","risk":"high","reason":"Do not show fixture-classifier-only","model_used":"fixture-model","latency_ms":4}`, "ask", "SUSPICIOUS", 200, 5000},
-		{"UNSURE blocks prompt", userPromptSubmit, `{"verdict":"UNSURE","risk":"medium","reason":"Check fixture","model_used":"fixture-model","latency_ms":1}`, "block", "UNSURE", 200, 5000},
+		{"prompt OK remains silent", userPromptSubmit, validOK, "", "OK", 200, 5000},
+		{"old gateway SUSPICIOUS asks", preToolUse, validSuspicious, "ask", "SUSPICIOUS", 200, 5000},
+		{"configured SUSPICIOUS asks", preToolUse, withAction(validSuspicious, `"ask"`), "ask", "SUSPICIOUS", 200, 5000},
+		{"configured SUSPICIOUS denies", preToolUse, withAction(validSuspicious, `"deny"`), "deny", "SUSPICIOUS", 200, 5000},
+		{"configured UNSURE asks", preToolUse, withAction(validUnsure, `"ask"`), "ask", "UNSURE", 200, 5000},
+		{"old gateway UNSURE asks", preToolUse, validUnsure, "ask", "UNSURE", 200, 5000},
+		{"SUSPICIOUS blocks prompt", userPromptSubmit, validSuspicious, "block", "SUSPICIOUS", 200, 5000},
+		{"UNSURE blocks prompt", userPromptSubmit, validUnsure, "block", "UNSURE", 200, 5000},
+		{"OK with action asks", preToolUse, withAction(validOK, `"ask"`), "ask", "review_unavailable", 200, 5000},
+		{"OK prompt with action blocks", userPromptSubmit, withAction(validOK, `"deny"`), "block", "review_unavailable", 200, 5000},
+		{"UNSURE cannot deny", preToolUse, withAction(validUnsure, `"deny"`), "ask", "review_unavailable", 200, 5000},
+		{"prompt never accepts the tool action", userPromptSubmit, withAction(validSuspicious, `"ask"`), "block", "review_unavailable", 200, 5000},
+		{"allow action rejected", preToolUse, withAction(validSuspicious, `"allow"`), "ask", "review_unavailable", 200, 5000},
+		{"null action rejected", preToolUse, withAction(validSuspicious, `null`), "ask", "review_unavailable", 200, 5000},
+		{"non-string action rejected", preToolUse, withAction(validSuspicious, `false`), "ask", "review_unavailable", 200, 5000},
+		{"empty action rejected", preToolUse, withAction(validSuspicious, `""`), "ask", "review_unavailable", 200, 5000},
 		{"timeout asks", preToolUse, validOK, "ask", "review_unavailable", 200, 20},
 		{"HTTP error blocks", userPromptSubmit, `{"body":"fixture-classifier-only"}`, "block", "review_unavailable", 500, 5000},
 		{"malformed response", preToolUse, `{"verdict":`, "ask", "review_unavailable", 200, 5000},

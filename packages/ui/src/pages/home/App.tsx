@@ -3301,6 +3301,12 @@ function App() {
                   removeExtension: (source, index, groupIndexes) => setExtensionDeleteTarget({ groupIndexes: extensionActionIndexes(index, groupIndexes), index, source }),
                   setExtensionEnabled
                 },
+                guardrails: {
+                  config: savedConfig,
+                  gatewayStatus,
+                  openApiKeys: () => selectNavigationItem("api-keys"),
+                  save: (guardrail, setError) => persistConfig({ ...cloneConfig(currentSaved.current), guardrail }, setError, { applyProfile: false }, "form")
+                },
                 logs: {
                   enabled: requestLogsEnabled,
                   error: requestLogError,

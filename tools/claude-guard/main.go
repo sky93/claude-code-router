@@ -141,8 +141,13 @@ func run(args []string, in io.Reader, out, stderr io.Writer, home string) int {
 		audit(rec)
 		return 0
 	}
+	decision := "ask"
+	if event == preToolUse && result.Verdict == "SUSPICIOUS" && result.ToolAction == "deny" {
+		decision = "deny"
+	}
+	rec.Decision = auditDecision(event, decision)
 	audit(rec)
-	return emit(out, event, "ask", fmt.Sprintf("[Guardrail:%s %s/%s] %s", rec.ModelUsed, result.Verdict, result.Risk, safeText(result.Reason, 1000, redactions...)))
+	return emit(out, event, decision, fmt.Sprintf("[Guardrail:%s %s/%s] %s", rec.ModelUsed, result.Verdict, result.Risk, safeText(result.Reason, 1000, redactions...)))
 }
 
 func validHookInput(input hookInput) bool {

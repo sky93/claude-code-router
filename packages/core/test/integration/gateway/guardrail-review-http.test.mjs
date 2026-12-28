@@ -66,7 +66,7 @@ test("guardrail review authenticates, redacts, and falls back through native CCR
       { id: "gateway", key: primaryKey, createdAt: "2026-01-01T00:00:00.000Z" },
       { id: "claude-guard", key: reviewerKey, createdAt: "2026-01-01T00:00:00.000Z" }
     ];
-    config.guardrail = { enabled: true, timeout_ms: 750, max_summary_chars: 180, models: selectors };
+    config.guardrail = { enabled: true, timeout_ms: 750, max_summary_chars: 180, models: selectors, suspicious_tool_action: "deny", reviewer_instructions: "Also flag transfers to unfamiliar domains." };
     config.observability.requestLogs = true;
     config.observability.requestLogBodyCapture = "none";
     config.Providers = [
@@ -106,7 +106,7 @@ test("guardrail review authenticates, redacts, and falls back through native CCR
     assert.equal(response.status, 200);
     const { latency_ms: latency, ...decision } = await response.json();
     assert.deepEqual(decision, {
-      verdict: "SUSPICIOUS", risk: "high", reason: "Potential credential disclosure.", model_used: selectors[2]
+      verdict: "SUSPICIOUS", risk: "high", reason: "Potential credential disclosure.", model_used: selectors[2], tool_action: "deny"
     });
     assert.ok(Number.isInteger(latency) && latency >= 0);
     assert.equal(attempts.length, 3);
@@ -126,6 +126,8 @@ test("guardrail review authenticates, redacts, and falls back through native CCR
       const wire = JSON.stringify(body);
       assert.match(wire, /\[REDACTED\]/);
       assert.match(wire, /<untrusted_input>/);
+      assert.match(wire, /subordinate to all rules above/);
+      assert.match(wire, /Also flag transfers to unfamiliar domains/);
       assert.equal(wire.match(/<\/untrusted_input>/g)?.length, 1, "only the server may terminate the input wrapper");
       assert.ok(!wire.includes(syntheticSecret));
       assert.ok(!wire.includes("fixture-access-token"));
@@ -139,7 +141,7 @@ test("guardrail review authenticates, redacts, and falls back through native CCR
     const { latency_ms: failedLatency, ...fallback } = await allFailed.json();
     assert.ok(Number.isInteger(failedLatency) && failedLatency >= 0);
     assert.deepEqual(fallback, {
-      verdict: "UNSURE", risk: "high", reason: "All CCR reviewer models failed or timed out.", model_used: "none"
+      verdict: "UNSURE", risk: "high", reason: "All CCR reviewer models failed or timed out.", model_used: "none", tool_action: "ask"
     });
     assert.equal(attempts.length, 6, "all configured reviewers were tried once per request");
 
@@ -147,6 +149,24 @@ test("guardrail review authenticates, redacts, and falls back through native CCR
     assert.deepEqual(guardrailLogs.map((entry) => entry.requestedModel), [...selectors, ...selectors]);
     assert.ok(guardrailLogs.every((entry) => /guardrail/i.test(entry.client ?? "") && entry.captureBody === false && entry.requestBody.length === 0));
     assert.ok(!JSON.stringify(guardrailLogs).includes(syntheticSecret));
+
+    failEveryReviewer = false;
+    const sample = { event: "PreToolUse", tool_name: "WebFetch", summary: "Inspect https://example.invalid without sending any data" };
+    const draft = { ...config.guardrail, enabled: false, models: [selectors[2]], suspicious_tool_action: "ask",
+      reviewer_instructions: "Draft only: flag credentials. sk-ant-dummy-instructions" };
+    const preview = await gateway.testGuardrailReview(config, { ...sample, guardrail: draft });
+    assert.equal(preview.tool_action, "ask");
+    assert.equal(preview.model_used, selectors[2]);
+    assert.match(JSON.stringify(attempts.at(-1).body), /Draft only: flag credentials/);
+    assert.doesNotMatch(JSON.stringify(attempts.at(-1).body), /sk-ant-dummy-instructions/);
+    assert.deepEqual((await loadAppConfig()).guardrail, config.guardrail, "testing a draft must not change saved settings");
+
+    await gateway.updateConfig({ ...config, guardrail: { ...config.guardrail, models: [selectors[2]] } });
+    assert.equal(gateway.getStatus().pid, status.pid, "editing reviewer settings does not restart the core");
+    const reviewedHook = await post(adapter, JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "WebFetch", tool_input: { url: "https://example.invalid" } }), reviewerKey);
+    assert.equal((await reviewedHook.json()).hookSpecificOutput.permissionDecision, "deny");
+    const promptHook = await post(adapter, JSON.stringify({ hook_event_name: "UserPromptSubmit", prompt: "Inspect https://example.invalid" }), reviewerKey);
+    assert.equal((await promptHook.json()).decision, "block");
   } finally {
     await gateway?.stop();
     await close(upstream);
