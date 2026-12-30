@@ -3,6 +3,7 @@ import test from "node:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { GatewayStartupErrorBanner, groupSidebarNavigation, MainLayout, UpdateEntryButton } from "@ccr/ui/pages/home/components/layout.tsx";
+import { GuardrailsView } from "@ccr/ui/pages/home/components/guardrails.tsx";
 import { MediaModelConfigurationPanel, VirtualModelsView } from "@ccr/ui/pages/home/components/virtual-models.tsx";
 import { AppI18nContext, appCopy } from "@ccr/ui/pages/home/shared/i18n.tsx";
 import { createVirtualModelDraft } from "@ccr/ui/pages/home/shared/virtual-models.ts";
@@ -17,7 +18,7 @@ test("sidebar navigation groups pages and hides networking from the sidebar", ()
   assert.deepEqual(groups.map((group) => group.label), ["Workspace", "Setup", "Monitor", "Advanced"]);
   assert.deepEqual(groups.map((group) => group.items.map((item) => item.id)), [
     ["overview"],
-    ["providers", "profile", "routing"],
+    ["providers", "profile", "routing", "guardrails"],
     ["logs", "observability"],
     ["virtual-models", "models", "api-keys", "extensions"]
   ]);
@@ -26,10 +27,62 @@ test("sidebar navigation groups pages and hides networking from the sidebar", ()
   const filteredGroups = groupSidebarNavigation(navigation.filter((item) => item.id !== "observability"));
   assert.deepEqual(filteredGroups.map((group) => group.items.map((item) => item.id)), [
     ["overview"],
-    ["providers", "profile", "routing"],
+    ["providers", "profile", "routing", "guardrails"],
     ["logs"],
     ["virtual-models", "models", "api-keys", "extensions"]
   ]);
+});
+
+test("guardrails show the configured reviewer order and only safe policy actions", () => {
+  const config = appConfigFixture();
+  config.Providers = [{ name: "Fixture Provider", models: ["first", "second"] }];
+  config.APIKEYS = [
+    { id: "primary", key: "fake-primary", name: "Primary gateway key", createdAt: "2020-01-01" },
+    { id: "profile:desktop", key: "fake-profile", name: "Profile gateway key", createdAt: "2020-01-01" },
+    { id: "claude-guard", key: "fake-review", name: "Dedicated review key", createdAt: "2020-01-01" }
+  ];
+  config.guardrail = {
+    enabled: true, models: ["Fixture Provider/second", "Fixture Provider/first"], timeout_ms: 4000, max_summary_chars: 2000,
+    suspicious_tool_action: "deny"
+  };
+  const html = renderToStaticMarkup(<GuardrailsView config={config} setDraft={() => undefined} gatewayStatus={fallbackGatewayStatus} openApiKeys={() => undefined} save={async () => true} />);
+
+  assert.deepEqual(Array.from(html.matchAll(/>Fixture Provider\/(first|second)<\//g), (match) => match[1]), ["second", "first"]);
+  assert.match(html, /Dedicated review key/);
+  assert.doesNotMatch(html, /Primary gateway key|Profile gateway key|fake-review/);
+  assert.match(html, /<option value="ask">Ask<\/option><option value="deny" selected="">Deny<\/option>/);
+  assert.doesNotMatch(html, /<option value="allow"/);
+  assert.match(html, /UNSURE or failure/);
+  assert.match(html, /Synthetic review summary/);
+});
+
+test("a retained policy draft is rendered while the persisted policy is disabled", () => {
+  const config = appConfigFixture();
+  config.APIKEYS = [];
+  config.Providers = [{ name: "Fixture Provider", models: ["draft-model"] }];
+  config.guardrail = { enabled: false, models: [], timeout_ms: 4000, max_summary_chars: 2000 };
+  const draft = { ...config.guardrail, enabled: true, models: ["Fixture Provider/draft-model"] };
+  const html = renderToStaticMarkup(<GuardrailsView config={config} draft={draft} setDraft={() => undefined}
+    gatewayStatus={fallbackGatewayStatus} openApiKeys={() => undefined} save={async () => true} />);
+  assert.match(html, /Disabled/);
+  assert.match(html, />Fixture Provider\/draft-model</);
+  assert.match(html, /Discard changes/);
+});
+
+test("guardrail configuration and decision labels are translated in Chinese", () => {
+  const config = appConfigFixture();
+  config.APIKEYS = [];
+  const html = renderToStaticMarkup(
+    <AppI18nContext.Provider value={appCopy.zh}>
+      <GuardrailsView config={config} setDraft={() => undefined} gatewayStatus={fallbackGatewayStatus} openApiKeys={() => undefined} save={async () => true} />
+    </AppI18nContext.Provider>
+  );
+
+  assert.match(html, /保存策略/);
+  assert.match(html, /专用客户端密钥/);
+  assert.match(html, /<option value="ask" selected="">询问<\/option><option value="deny">拒绝<\/option>/);
+  assert.match(html, /模拟审查摘要/);
+  assert.doesNotMatch(html, /Save policy|Dedicated client key|Synthetic review summary/);
 });
 
 test("sidebar navigation scrolls vertically without displacing the settings footer", () => {

@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from "node:http";
 import type { ApiKeyConfig, AppConfig } from "@ccr/core/contracts/app";
 import { loadPersistedApiKeys } from "@ccr/core/config/config-repository";
+import { guardrailClientKeyId } from "@ccr/core/config/guardrail";
 import { formatError, readAuthToken, readRemoteControlQueryAuthToken, readRequestBody, sendJson } from "@ccr/core/gateway/http/io";
 import { estimateLimitUsage, limitRules, readWindowCounter } from "@ccr/core/gateway/limits/window-limiter";
 import type { ApiKeyAuthorizationResult, ApiKeyLimitRule, ApiKeyLimitUsage } from "@ccr/core/gateway/internal/shared";
@@ -10,7 +11,7 @@ export const claudeCodeWifTokenPath = "/v1/oauth/token";
 const claudeCodeWifGrantType = "urn:ietf:params:oauth:grant-type:jwt-bearer";
 const claudeCodeWifTokenExpiresInSeconds = 3600;
 const persistedApiKeyCacheTtlMs = 1000;
-let persistedApiKeyCache: { loadedAt: number; values: ApiKeyConfig[] } | undefined;
+let persistedApiKeyCache: { loadedAt: number; values: ApiKeyConfig[]; guardrailKeyId?: string } | undefined;
 
 type ConfiguredApiKeyOptions = {
   includePersisted?: boolean;
@@ -20,7 +21,8 @@ type ConfiguredApiKeyOptions = {
 export async function authorize(
   request: IncomingMessage,
   response: ServerResponse,
-  config: AppConfig
+  config: AppConfig,
+  options: { guardrail?: boolean } = {}
 ): Promise<ApiKeyAuthorizationResult> {
   let apiKeys = await configuredApiKeys(config);
   if (apiKeys.length === 0) {
@@ -43,11 +45,20 @@ export async function authorize(
       sendJson(response, 401, { error: { message: "API key is expired." } });
       return { ok: false };
     }
+    const dedicated = isDedicatedGuardrailKey(config, apiKey);
+    if (dedicated !== (options.guardrail === true)) {
+      sendJson(response, 403, { error: { message: "API key is not authorized for this endpoint." } });
+      return { ok: false };
+    }
     return { ok: true, apiKey };
   }
 
   sendJson(response, 401, { error: { message: token ? "Invalid API key." : "API key is missing." } });
   return { ok: false };
+}
+
+function isDedicatedGuardrailKey(config: AppConfig, apiKey: ApiKeyConfig): boolean {
+  return !apiKey.id.startsWith("profile:") && apiKey.id === guardrailClientKeyId(config);
 }
 
 export async function resolveApiKeyFromHeaders(
@@ -66,7 +77,7 @@ export async function resolveApiKeyFromHeaders(
     apiKeys = await configuredApiKeys(config, { ...options, refresh: true });
     apiKey = findApiKeyByToken(apiKeys, token);
   }
-  return apiKey && !isApiKeyExpired(apiKey) ? apiKey : undefined;
+  return apiKey && !isApiKeyExpired(apiKey) && !isDedicatedGuardrailKey(config, apiKey) ? apiKey : undefined;
 }
 
 export async function handleClaudeCodeWifTokenRequest(
@@ -100,7 +111,7 @@ export async function exchangeClaudeCodeWifToken(
     apiKeys = await configuredApiKeys(config, { ...options, refresh: true });
     apiKey = findApiKeyByToken(apiKeys, assertion);
   }
-  if (!apiKey || isApiKeyExpired(apiKey)) {
+  if (!apiKey || isApiKeyExpired(apiKey) || isDedicatedGuardrailKey(config, apiKey)) {
     return oauthTokenError(401, "invalid_grant", "Claude Code WIF assertion is invalid or expired.");
   }
 
@@ -164,7 +175,7 @@ export function reserveApiKeyLimits(
 export async function configuredApiKeys(config: AppConfig, options: ConfiguredApiKeyOptions = {}): Promise<ApiKeyConfig[]> {
   const persistedApiKeys = options.includePersisted === false
     ? []
-    : await loadPersistedApiKeysCached(options);
+    : await loadPersistedApiKeysCached(guardrailClientKeyId(config), options);
   const values = [
     ...persistedApiKeys,
     ...(Array.isArray(config.APIKEYS) ? config.APIKEYS : []),
@@ -223,14 +234,16 @@ function oauthTokenError(
   };
 }
 
-async function loadPersistedApiKeysCached(options: { refresh?: boolean } = {}): Promise<ApiKeyConfig[]> {
+async function loadPersistedApiKeysCached(guardrailKeyId: string | undefined, options: { refresh?: boolean } = {}): Promise<ApiKeyConfig[]> {
   const now = Date.now();
-  if (!options.refresh && persistedApiKeyCache && now - persistedApiKeyCache.loadedAt < persistedApiKeyCacheTtlMs) {
+  // A key-ID change requires revocation. Never reuse the old credential cache under the new policy.
+  if (!options.refresh && persistedApiKeyCache && persistedApiKeyCache.guardrailKeyId === guardrailKeyId &&
+      now - persistedApiKeyCache.loadedAt < persistedApiKeyCacheTtlMs) {
     return persistedApiKeyCache.values;
   }
   try {
     const values = await loadPersistedApiKeys();
-    persistedApiKeyCache = { loadedAt: now, values };
+    persistedApiKeyCache = { loadedAt: now, values, guardrailKeyId };
     return values;
   } catch (error) {
     console.warn(`[gateway] Failed to load persisted API keys: ${formatError(error)}`);

@@ -27,6 +27,9 @@ import {
 } from "@ccr/core/gateway/core-runtime/router-plugin-contract";
 import { GatewayRequestPipeline } from "@ccr/core/gateway/request/pipeline";
 import { GatewayHttpRequestHandler } from "@ccr/core/gateway/http/request-handler";
+import { dispatchGuardrailReview } from "@ccr/core/gateway/guardrail/dispatch";
+import { testGuardrailReview as reviewGuardrail } from "@ccr/core/gateway/guardrail/review";
+import type { GuardrailReviewResult, GuardrailTestRequest } from "@ccr/core/contracts/app";
 import { gatewayRuntimeConfigRevision } from "@ccr/core/gateway/runtime-config-control";
 import { shouldRestartGatewayForRuntimeConfigChange } from "@ccr/core/gateway/runtime-change";
 import { RouteScriptRuntime } from "@ccr/core/routing/route-script-runtime";
@@ -97,7 +100,12 @@ class GatewayService {
     requestRuntimeConfigReload: (expectedRevision, forceRestart) => {
       this.schedulePersistedRuntimeConfigReload(expectedRevision, forceRestart);
     },
-    replayContextArchive: (input) => this.requestPipeline.replayContextArchive(input)
+    replayContextArchive: (input) => this.requestPipeline.replayContextArchive(input),
+    dispatchGuardrailReview: (input) => dispatchGuardrailReview({
+      ...input,
+      coreAuthToken: this.coreAuthToken,
+      coreEndpoint: this.status.coreEndpoint
+    })
   });
 
   private readonly requestPipeline = new GatewayRequestPipeline({
@@ -421,6 +429,21 @@ class GatewayService {
     };
   }
 
+  async testGuardrailReview(config: AppConfig, request: GuardrailTestRequest): Promise<GuardrailReviewResult> {
+    const status = this.getStatus();
+    const coreAuthToken = this.coreAuthToken;
+    const singleRuntime = Boolean(this.child && !this.server);
+    if (status.state !== "running" || !coreAuthToken || !status.coreEndpoint || status.gatewayManagedExternally) {
+      throw new Error("Start the managed CCR gateway before testing a guardrail reviewer.");
+    }
+    return reviewGuardrail(config, request, (input) => {
+      if (this.coreAuthToken !== coreAuthToken || this.status.coreEndpoint !== status.coreEndpoint) {
+        throw new Error("The CCR runtime changed during this draft test.");
+      }
+      return dispatchGuardrailReview({ ...input, coreAuthToken, coreEndpoint: status.coreEndpoint, singleRuntime });
+    });
+  }
+
   async updateConfig(config: AppConfig): Promise<void> {
     assertLoopbackCoreHost(config.gateway.coreHost);
     if (this.status.gatewayManagedExternally) {
@@ -739,6 +762,8 @@ function singleGatewayRuntimeBlockers(config: AppConfig, options: SingleGatewayR
   blockers.push(...unifiedServerFallbackFeatureBlockers(config));
   if (hasActiveRouterFallback(config)) blockers.push("router-fallback");
   if (config.mediaTools.enabled) blockers.push("media-tools");
+  // Keep the wrapper's dedicated-key restriction even when reviews are disabled.
+  if (config.guardrail) blockers.push("guardrail");
   if (browserAutomationMcpEnabled(config)) blockers.push("browser-automation-mcp");
   if ((options.hasGatewayRoutes ?? (() => pluginService.hasGatewayRoutes()))()) blockers.push("plugin-gateway-routes");
   if ((options.hasGatewayRequestTransforms ?? (() => pluginService.hasGatewayRequestTransforms({ includeBuiltIns: false })))()) {

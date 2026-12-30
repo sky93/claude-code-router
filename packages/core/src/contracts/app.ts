@@ -1853,6 +1853,32 @@ export type BotGatewayQrWindowCloseResult = {
   closed: boolean;
 };
 
+export type GuardrailConfig = {
+  enabled: boolean;
+  models: string[];
+  timeout_ms: number;
+  max_summary_chars: number;
+  client_key_id?: string;
+  reviewer_instructions?: string;
+  suspicious_tool_action?: "ask" | "deny";
+};
+
+export type GuardrailTestRequest = {
+  guardrail: GuardrailConfig;
+  event: "PreToolUse" | "UserPromptSubmit";
+  tool_name?: string;
+  summary: string;
+};
+
+export type GuardrailReviewResult = {
+  verdict: "OK" | "SUSPICIOUS" | "UNSURE";
+  risk: "low" | "medium" | "high";
+  reason: string;
+  model_used: string;
+  latency_ms: number;
+  tool_action?: "ask" | "deny";
+};
+
 export const DESKTOP_BOOTSTRAP_BOOLEAN_SETTINGS = [
   "allowExtensions", "requireSignedExtensions", "showEstimatedCost",
   "allowSkipApprovals", "scanUserSkills", "allowProjects", "projectCoordinator",
@@ -1883,6 +1909,7 @@ export type AppConfig = {
   contextArchive: ContextArchiveConfig;
   desktopBootstrap?: DesktopBootstrapSettings;
   gateway: GatewayRuntimeConfig;
+  guardrail?: GuardrailConfig;
   mediaTools: MediaToolsConfig;
   launchAtLogin: boolean;
   observability: ObservabilityConfig;

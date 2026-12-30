@@ -21,8 +21,10 @@ export function configsEqual(left: unknown, right: unknown): boolean {
 }
 
 /** Keep edits made since the request began, while accepting persisted changes. */
-export function reconcileSavedConfig(base: AppConfig, draft: AppConfig, saved: AppConfig): AppConfig {
-  const merged = mergeChanges(base, draft, saved) as AppConfig;
+export function reconcileSavedConfig(base: AppConfig, draft: AppConfig, saved: AppConfig, only?: "guardrail"): AppConfig {
+  // A section save accepts the persisted section and keeps other pending edits.
+  const baseline = only ? { ...base, [only]: draft[only] } : base;
+  const merged = mergeChanges(baseline, draft, saved) as AppConfig;
   return configsEqual(merged, saved) ? saved : merged;
 }
 

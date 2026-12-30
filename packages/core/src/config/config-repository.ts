@@ -88,11 +88,11 @@ export class ConfigRepository {
     secureDatabaseFilePermissions(this.dbFile);
   }
 
-  async updateAppConfig(update: (current: unknown | undefined) => unknown): Promise<void> {
+  async updateAppConfig(update: (current: unknown | undefined, readApiKeys: () => ApiKeyConfig[]) => unknown): Promise<void> {
     const database = await this.getDatabase();
     runTransaction(database, () => {
       const row = database.prepare("SELECT value_json FROM app_config WHERE key = ?").get(appConfigKey) as { value_json: string } | undefined;
-      replaceAppConfigRow(database, appConfigKey, update(row ? JSON.parse(row.value_json) : undefined));
+      replaceAppConfigRow(database, appConfigKey, update(row ? JSON.parse(row.value_json) : undefined, () => listApiKeys(database)));
     });
     secureDatabaseFilePermissions(this.dbFile);
   }
@@ -226,7 +226,7 @@ export async function replacePersistedAppConfig(value: unknown): Promise<void> {
   await configRepository.replaceAppConfig(value);
 }
 
-export async function updatePersistedAppConfig(update: (current: unknown | undefined) => unknown): Promise<void> {
+export async function updatePersistedAppConfig(update: (current: unknown | undefined, readApiKeys: () => ApiKeyConfig[]) => unknown): Promise<void> {
   await configRepository.updateAppConfig(update);
 }
 

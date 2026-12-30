@@ -28,6 +28,8 @@ import { isModelAllowedForProfile, profileForApiKey } from "@ccr/core/profiles/m
 import { applyCors, shouldServeGatewayRequest } from "@ccr/core/gateway/core-runtime/supervisor";
 import { billingUsageSyncPath, rawTraceSyncPath } from "@ccr/core/gateway/internal/shared";
 import type { BrowserAutomationMcpIntegration } from "@ccr/core/gateway/internal/shared";
+import { guardrailHookPath, guardrailMarkerHeader, guardrailReviewPath, handleGuardrailRequest } from "@ccr/core/gateway/guardrail/review";
+import type { GuardrailDispatch } from "@ccr/core/gateway/guardrail/review";
 
 export type GatewayHttpRequestHandlerDependencies = {
   getBrowserAutomationMcpIntegration: () => BrowserAutomationMcpIntegration | undefined;
@@ -40,6 +42,7 @@ export type GatewayHttpRequestHandlerDependencies = {
   proxyRequest: (request: IncomingMessage, response: ServerResponse, path: string, apiKey?: ApiKeyConfig) => Promise<void>;
   requestRuntimeConfigReload: (expectedRevision: string, forceRestart: boolean) => void;
   replayContextArchive: ContextArchiveReplayExecutor;
+  dispatchGuardrailReview: GuardrailDispatch;
 };
 
 export class GatewayHttpRequestHandler {
@@ -72,6 +75,14 @@ export class GatewayHttpRequestHandler {
 
       const requestUrl = new URL(request.url ?? "/", this.status.endpoint || "http://127.0.0.1");
       const path = requestUrl.pathname;
+      if (path === guardrailReviewPath || path === guardrailHookPath) {
+        await handleGuardrailRequest({
+          config: this.config, request, requestUrl, response, dispatch: this.dependencies.dispatchGuardrailReview
+        });
+        return;
+      }
+      // Public clients can mark review submissions, but cannot mark inference as internal.
+      delete request.headers[guardrailMarkerHeader];
       if (path === billingUsageSyncPath) {
         await this.handleBillingUsageSync(request, response);
         return;

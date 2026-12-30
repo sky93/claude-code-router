@@ -11,6 +11,7 @@ import {
 import { ApiKeysView } from "./api-keys";
 import { AgentAnalysisView, OverviewView } from "./dashboard";
 import { ExtensionsView } from "./extensions";
+import { GuardrailsView } from "./guardrails";
 import { LogsView, NetworkingView } from "./network-logs";
 import { OnboardingView } from "./onboarding";
 import { ProfileView } from "./profiles";
@@ -35,7 +36,7 @@ const sidebarNavigationGroupDefinitions: Array<{
   label: string;
 }> = [
   { id: "workspace", itemIds: ["overview"], label: "Workspace" },
-  { id: "setup", itemIds: ["providers", "profile", "routing"], label: "Setup" },
+  { id: "setup", itemIds: ["providers", "profile", "routing", "guardrails"], label: "Setup" },
   { id: "monitor", itemIds: ["logs", "observability"], label: "Monitor" },
   { id: "advanced", itemIds: ["virtual-models", "models", "api-keys", "extensions"], label: "Advanced" }
 ];
@@ -56,6 +57,7 @@ export function groupSidebarNavigation(visibleNavigation: MainNavigationItem[]):
 type MainViewProps = {
   apiKeys: ComponentProps<typeof ApiKeysView>;
   extensions: ComponentProps<typeof ExtensionsView>;
+  guardrails: ComponentProps<typeof GuardrailsView>;
   logs: ComponentProps<typeof LogsView>;
   models: ComponentProps<typeof ModelsView>;
   networking: ComponentProps<typeof NetworkingView>;
@@ -457,6 +459,7 @@ function MainViewSwitch({
         {activeView === "providers" ? <ProvidersView {...viewProps.providers} /> : null}
         {activeView === "models" ? <ModelsView {...viewProps.models} /> : null}
         {activeView === "routing" ? <RoutingView {...viewProps.routing} /> : null}
+        {activeView === "guardrails" ? <GuardrailsView {...viewProps.guardrails} /> : null}
         {activeView === "virtual-models" ? <VirtualModelsView {...viewProps.virtualModels} /> : null}
         {activeView === "extensions" ? <ExtensionsView {...viewProps.extensions} /> : null}
       </ViewMotionShell>

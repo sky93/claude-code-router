@@ -41,6 +41,8 @@ import type {
   GatewayProviderProbeRequest,
   GatewayProviderProbeResult,
   GatewayStatus,
+  GuardrailReviewResult,
+  GuardrailTestRequest,
   LocalAgentProviderCandidate,
   LocalAgentProviderImportRequest,
   LocalAgentProviderImportResult,
@@ -121,6 +123,8 @@ contextBridge.exposeInMainWorld("ccr", {
   getAgentTracePayload: (request: AgentAnalysisTracePayloadRequest) => invoke(IPC_CHANNELS.appGetAgentTracePayload, request) as Promise<AgentAnalysisTracePayloadFullResult>,
   getAppInfo: () => invoke(IPC_CHANNELS.appGetInfo) as Promise<AppInfo>,
   getConfig: () => invoke(IPC_CHANNELS.appGetConfig) as Promise<AppConfig>,
+  getGuardrailReviewerPrompt: () => invoke(IPC_CHANNELS.appGetGuardrailReviewerPrompt) as Promise<string>,
+  testGuardrailReview: (request: GuardrailTestRequest) => invoke(IPC_CHANNELS.appTestGuardrailReview, request) as Promise<GuardrailReviewResult>,
   previewDesktopBootstrap: (profileId: string) => invoke(IPC_CHANNELS.appPreviewDesktopBootstrap, profileId) as Promise<Record<string, unknown>>,
 
   getFilePath: (file: File) => webUtils.getPathForFile(file),

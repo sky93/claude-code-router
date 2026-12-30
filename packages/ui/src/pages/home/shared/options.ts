@@ -9,6 +9,7 @@ import {
   Layers3,
   Network,
   Route,
+  ShieldCheck,
   UserRound,
   type LucideIcon
 } from "lucide-react";
@@ -72,7 +73,8 @@ import trayCyanIconUrl from "@/assets/tray-cyan.png";
 import trayOrangeIconUrl from "@/assets/tray-orange.png";
 import trayVioletIconUrl from "@/assets/tray-violet.png";
 
-type ViewId = "onboarding" | "overview" | "observability" | "api-keys" | "server" | "profile" | "networking" | "logs" | "providers" | "models" | "routing" | "virtual-models" | "extensions";
+import type { ViewId } from "./types";
+
 type NavigationId = ViewId;
 type OnboardingStepId = "provider" | "profile" | "enter";
 type ProviderAccountDraftMode = "standard" | "http-json" | "browser" | "raw";
@@ -417,6 +419,7 @@ export const navigation: Array<{ icon: LucideIcon; id: NavigationId }> = [
   { icon: Layers3, id: "providers" },
   { icon: UserRound, id: "profile" },
   { icon: Route, id: "routing" },
+  { icon: ShieldCheck, id: "guardrails" },
   { icon: Boxes, id: "virtual-models" },
   { icon: KeyRound, id: "api-keys" },
   { icon: Box, id: "models" },

@@ -120,6 +120,8 @@ const webClientBridge: CcrApi = {
   getAgentTracePayload: (request) => rpc("getAgentTracePayload", [request]) as ReturnType<CcrApi["getAgentTracePayload"]>,
   getAppInfo: () => rpc("getAppInfo") as ReturnType<CcrApi["getAppInfo"]>,
   getConfig: () => rpc("getConfig") as ReturnType<CcrApi["getConfig"]>,
+  getGuardrailReviewerPrompt: () => rpc("getGuardrailReviewerPrompt") as ReturnType<CcrApi["getGuardrailReviewerPrompt"]>,
+  testGuardrailReview: (request) => rpc("testGuardrailReview", [request]) as ReturnType<CcrApi["testGuardrailReview"]>,
   previewDesktopBootstrap: (profileId) => rpc("previewDesktopBootstrap", [profileId]) as Promise<Record<string, unknown>>,
 
   getGatewayStatus: () => rpc("getGatewayStatus") as ReturnType<CcrApi["getGatewayStatus"]>,

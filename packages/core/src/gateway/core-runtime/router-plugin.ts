@@ -47,6 +47,7 @@ import {
   ccrRouterRouteResolverKey,
   ccrRouterRequestTransformKey,
   encodeCcrRouteFallbackHeader,
+  guardrailMarkerHeader,
   type CcrRouterPluginRouteRequest
 } from "@ccr/core/gateway/core-runtime/router-plugin-contract";
 import { coalesceAnthropicReasoningResponse } from "@ccr/core/gateway/features/anthropic-reasoning-response";
@@ -384,7 +385,11 @@ export async function createGatewayPlugin(input: GatewayPluginFactoryInput = {})
         const headers = request?.headers;
         let apiKey: ApiKeyConfig | undefined;
         if (publicGatewayMode) {
-          stripUntrustedCcrRouteHeaders(headers);
+          const internalReview = readHeader(headers, guardrailMarkerHeader) === "1" && isCoreGatewayRequest(headers, coreAuthToken);
+          if (!internalReview) {
+            stripUntrustedCcrRouteHeaders(headers);
+            if (headers) delete headers[guardrailMarkerHeader];
+          }
           const authorization = await resolvePublicGatewayAuth(config, headers, {
             coreAuthToken,
             publicAuthKeys,
@@ -566,7 +571,7 @@ export async function createGatewayPlugin(input: GatewayPluginFactoryInput = {})
     routeResolvers: [{
       key: ccrRouterRouteResolverKey,
       resolve: (requestInput: GatewayRequestTransformInput): GatewayRouteResolution | undefined =>
-        resolveCcrGatewayRoute(config, requestInput)
+        resolveCcrGatewayRoute(config, requestInput, coreAuthToken)
     }]
   };
 }
@@ -1133,7 +1138,8 @@ function profileModelNotAllowedError(model: string): Record<string, unknown> {
 
 function resolveCcrGatewayRoute(
   config: AppConfig,
-  requestInput: GatewayRequestTransformInput
+  requestInput: GatewayRequestTransformInput,
+  coreAuthToken: string | undefined
 ): GatewayRouteResolution | undefined {
   const method = requestInput.route?.method ?? requestInput.request?.method ?? "GET";
   const url = requestInput.route?.url ?? requestInput.request?.url ?? "/";
@@ -1143,10 +1149,13 @@ function resolveCcrGatewayRoute(
     return undefined;
   }
 
-  const routedModel = normalizeRouteSelector(
-    readHeader(requestInput.request?.headers, ccrRoutedModelHeader) ??
-      requestedModelFromBody(requestInput.requestBody, path, requestInput.model)
-  );
+  const headers = requestInput.request?.headers;
+  let pinnedModel = readHeader(headers, ccrRoutedModelHeader);
+  if (pinnedModel && readHeader(headers, guardrailMarkerHeader) === "1" && isCoreGatewayRequest(headers, coreAuthToken)) {
+    // Review requests encode the whole selector to preserve non-ASCII names.
+    try { pinnedModel = decodeURIComponent(pinnedModel); } catch { return undefined; }
+  }
+  const routedModel = normalizeRouteSelector(pinnedModel ?? requestedModelFromBody(requestInput.requestBody, path, requestInput.model));
   if (!routedModel) {
     return undefined;
   }

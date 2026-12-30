@@ -43,7 +43,8 @@ test("gateway HTTP model discovery and request access honor profile model allowl
     requestRuntimeConfigReload: (expectedRevision, forceRestart) => {
       runtimeConfigReloads.push({ expectedRevision, forceRestart });
     },
-    replayContextArchive: async () => ({ ok: false, statusCode: 404, message: "not configured" })
+    replayContextArchive: async () => ({ ok: false, statusCode: 404, message: "not configured" }),
+    dispatchGuardrailReview: unsupportedHandler
   });
   const server = createServer((request, response) => {
     void handler.handleRequest(request, response).catch((error) => {

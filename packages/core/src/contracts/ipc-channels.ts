@@ -77,6 +77,8 @@ export const IPC_CHANNELS = {
   appSelectPluginDirectory: "ccr:app:select-plugin-directory",
   appShowMainWindow: "ccr:app:show-main-window",
   appTestProviderAccountConnector: "ccr:app:test-provider-account-connector",
+  appGetGuardrailReviewerPrompt: "ccr:app:get-guardrail-reviewer-prompt",
+  appTestGuardrailReview: "ccr:app:test-guardrail-review",
   appTestRouteScript: "ccr:app:test-route-script",
   appUpdateCheck: "ccr:app:update-check",
   appUpdateDownload: "ccr:app:update-download",

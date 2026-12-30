@@ -30,6 +30,8 @@ import {
 import { deepLinkService } from "./deep-link";
 import { chromeLoginImportService } from "./chrome-login-import";
 import { gatewayService } from "@ccr/core/gateway/service";
+import { guardrailReviewerPrompt } from "@ccr/core/gateway/guardrail/review";
+import type { GuardrailTestRequest } from "@ccr/core/contracts/app";
 import { shouldRestartGatewayForRuntimeConfigChange } from "@ccr/core/gateway/runtime-change";
 import { getProviderAccountSnapshots, invalidateProviderAccountSnapshotCache, resetCodexRateLimitCredit, testProviderAccountConnector } from "@ccr/core/providers/account-service";
 import { detectProviderIcon } from "@ccr/core/providers/icons";
@@ -100,8 +102,9 @@ ipcMain.handle(IPC_CHANNELS.appRenderHtmlPng, async (event, request: AppRenderHt
 });
 
 ipcMain.handle(IPC_CHANNELS.appGetConfig, () => loadAppConfig());
+ipcMain.handle(IPC_CHANNELS.appGetGuardrailReviewerPrompt, () => guardrailReviewerPrompt);
+ipcMain.handle(IPC_CHANNELS.appTestGuardrailReview, async (_event, request: GuardrailTestRequest) => gatewayService.testGuardrailReview(await loadAppConfig(), request));
 ipcMain.handle(IPC_CHANNELS.appPreviewDesktopBootstrap, async (_event, profileId: string) => previewDesktopManagedBootstrap(await loadAppConfig(), profileId));
-
 ipcMain.handle(IPC_CHANNELS.appGetOnboardingFinished, () => loadOnboardingFinished());
 ipcMain.handle(IPC_CHANNELS.appGetPendingProviderDeepLinks, () => deepLinkService.consumePendingProviderRequests());
 ipcMain.handle(IPC_CHANNELS.appGetLocalAgentProviderCandidates, () => getLocalAgentProviderCandidates());

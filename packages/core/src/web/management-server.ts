@@ -47,6 +47,7 @@ import { closeRequestLogRuntime, getAgentAnalysis, getAgentTracePayload, getRequ
 import { shouldRecordRequestLogs } from "@ccr/core/observability/raw-trace-sync";
 import { getUsageStats, resetOverviewStatistics } from "@ccr/core/usage/store";
 import { gatewayService } from "@ccr/core/gateway/service";
+import { guardrailReviewerPrompt } from "@ccr/core/gateway/guardrail/review";
 import { shouldRestartGatewayForRuntimeConfigChange } from "@ccr/core/gateway/runtime-change";
 import { getProviderAccountSnapshots, invalidateProviderAccountSnapshotCache, resetCodexRateLimitCredit, testProviderAccountConnector } from "@ccr/core/providers/account-service";
 import type {
@@ -66,6 +67,7 @@ import type {
   GatewayPluginPermission,
   GatewayPluginSurface,
   GatewayProviderConnectivityCheckRequest,
+  GuardrailTestRequest,
   GatewayProviderProbeCandidatesRequest,
   GatewayProviderProbeRequest,
   GatewayStatus,
@@ -503,6 +505,8 @@ const rpcHandlers: Record<string, RpcHandler> = {
   stopProfile: async (request) => stopProfileFromCcr(await loadAppConfig(), request as ProfileOpenRequest),
   testProviderAccountConnector: (request) => testProviderAccountConnector(request as ProviderAccountTestRequest),
   testRouteScript: async (request) => gatewayService.testRouteScript(await loadAppConfig(), request as RouteScriptTestRequest),
+  getGuardrailReviewerPrompt: () => guardrailReviewerPrompt,
+  testGuardrailReview: async (request) => gatewayService.testGuardrailReview(await loadAppConfig(), request as GuardrailTestRequest),
   validateRouteScript: (request) => gatewayService.validateRouteScript(request as RouteScriptValidationRequest),
   updateCheck: () => unsupportedUpdateStatus,
   updateDownload: () => unsupportedUpdateStatus,

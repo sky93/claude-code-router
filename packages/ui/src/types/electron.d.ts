@@ -40,6 +40,8 @@ import type {
   GatewayProviderProbeRequest,
   GatewayProviderProbeResult,
   GatewayStatus,
+  GuardrailReviewResult,
+  GuardrailTestRequest,
   LocalAgentProviderCandidate,
   LocalAgentProviderImportRequest,
   LocalAgentProviderImportResult,
@@ -109,6 +111,8 @@ declare global {
       getAppInfo: () => Promise<AppInfo>;
       getChromeLoginImport?: (id: string) => Promise<ChromeLoginImportJob | undefined>;
       getConfig: () => Promise<AppConfig>;
+      getGuardrailReviewerPrompt: () => Promise<string>;
+      testGuardrailReview: (request: GuardrailTestRequest) => Promise<GuardrailReviewResult>;
       previewDesktopBootstrap?: (profileId: string) => Promise<Record<string, unknown>>;
 
       getFilePath?: (file: File) => string;
