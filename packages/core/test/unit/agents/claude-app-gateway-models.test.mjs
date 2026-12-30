@@ -13,6 +13,7 @@ import {
   shouldServeClaudeCliBootstrapResponse,
   shouldServeGatewayModelsResponse
 } from "@ccr/core/gateway/features/model-discovery.ts";
+import { parseJsonObjectCached } from "@ccr/core/gateway/http/body.ts";
 import { profileApiKeyId } from "@ccr/core/profiles/api-key.ts";
 import { ModelRegistry } from "@ccr/core/routing/model-registry.ts";
 
@@ -977,7 +978,10 @@ test("Responses variants exclude unsupported levels and override competing effor
   assert.ok(!data.some(model => model.id.includes("-e-ultra-")));
   const request = { model: variant.id, reasoning: { summary: "auto", effort: "low" }, reasoning_effort: "medium" };
   const prepare = (body) => prepareClaudeAppDiscoveredModelRequest(config, "POST", "/v1/messages", Buffer.from(JSON.stringify(body)));
-  const body = JSON.parse(prepare(request).body);
+  const originalBody = Buffer.from(JSON.stringify(request));
+  parseJsonObjectCached(originalBody);
+  const body = JSON.parse(prepareClaudeAppDiscoveredModelRequest(config, "POST", "/v1/messages", originalBody).body);
+  assert.deepEqual(parseJsonObjectCached(originalBody), JSON.parse(originalBody.toString("utf8")));
   assert.deepEqual(body.reasoning, { summary: "auto" });
   assert.equal(body.reasoning_effort, undefined);
   assert.equal(body.output_config.effort, "xhigh");

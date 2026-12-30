@@ -164,20 +164,21 @@ export function prepareClaudeAppDiscoveredModelRequest(
     return undefined;
   }
   const { effort, routedModel, variant } = resolved;
+  let requestBody = parsedBody;
   if (effort) {
     const output = isRecord(parsedBody.output_config) ? parsedBody.output_config : {};
-    parsedBody.output_config = { ...output, effort };
-    delete parsedBody.reasoning_effort;
+    requestBody = { ...parsedBody, output_config: { ...output, effort } };
+    delete requestBody.reasoning_effort;
     if (isRecord(parsedBody.reasoning)) {
       const reasoning = { ...parsedBody.reasoning };
       delete reasoning.effort;
-      parsedBody.reasoning = reasoning;
+      requestBody.reasoning = reasoning;
     }
   }
   return {
     ...(variant ? { variant: true } : {}),
     ...(effort ? { effort } : {}),
-    body: serializeJsonBodyWithModel(parsedBody, routedModel),
+    body: serializeJsonBodyWithModel(requestBody, routedModel),
     diagnostic: `${model}->${routedModel}`,
     routedModel
   };
