@@ -87,7 +87,12 @@ test("does not expose errors from the network or raw upstream bodies", async t =
   setup(t, async () => { throw new Error("sensitive credentials"); });
   const expectSafeError = { message: "Usage ledger request failed or returned an invalid response." };
   await assert.rejects(run(), expectSafeError);
-  for (const response of [new Response("sensitive credentials", { status: 503 }), Response.json({ text: "x".repeat(70_000) })]) {
+  for (const response of [
+    new Response("sensitive credentials", { status: 503 }),
+    new Response(JSON.stringify(tokenPayload), { headers: { "content-type": "text/plain" } }),
+    Response.json([tokenPayload]),
+    Response.json({ text: "x".repeat(70_000) })
+  ]) {
     globalThis.fetch = async () => response;
     await assert.rejects(run(), expectSafeError);
   }

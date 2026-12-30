@@ -248,7 +248,7 @@ Field paths use CCR's lightweight JSONPath syntax:
 
 #### Server-side usage ledger
 
-For a usage ledger you operate or trust, set `CCR_USAGE_LEDGER_ORIGIN` to its HTTPS origin and `CCR_USAGE_LEDGER_READ_TOKEN` to its read-only credential in the CCR server environment. Keep the token out of connector JSON. In **Raw connector JSON**, configure an `http-json` connector with `"auth": "usage-ledger"`, a `/usage` or `/usage/<slug>` endpoint on the same origin, and the usual response mapping. CCR sends only bodyless GET requests with the ledger credential; it does not forward provider credentials or custom headers, and does not follow redirects. This auth mode cannot be imported from provider links or manifests.
+For a usage ledger you operate or trust, set `CCR_USAGE_LEDGER_ORIGIN` to its HTTPS origin and `CCR_USAGE_LEDGER_READ_TOKEN` to its read-only credential in the CCR server environment. Keep the token out of connector JSON. In **Raw connector JSON**, configure an `http-json` connector with `"auth": "usage-ledger"`, a `/usage` or `/usage/<slug>` endpoint on the same origin, and the usual response mapping. CCR sends bodyless GET requests with the credential in `x-ledger-token`, not `Authorization: Bearer`. It does not forward provider credentials or custom headers, and does not follow redirects. The ledger must return an `application/json` response containing a JSON object (not an array) of no more than 64 KiB. This auth mode cannot be imported from provider links or manifests.
 
 ### Local model usage and pricing
 
