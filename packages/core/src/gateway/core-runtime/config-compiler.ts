@@ -101,14 +101,21 @@ export async function compileCoreGatewayConfig(
     ...enabledProviders
       .flatMap((provider) => {
         const runtimeProviders = toCoreGatewayProviders(withCodexOauthProviderBaseUrl(provider, codexOauthProviderNames));
-        if (process.env.CCR_DESKTOP_EFFORT_VARIANTS !== "1" ||
-            !runtimeProviders.some((target) => target.type === "openai_chat_completions")) return runtimeProviders;
-        const modelMetadata = Object.fromEntries(provider.models.map((model) => [
-          model, { supportedReasoningLevels: desktopEfforts(config, `${provider.name}/${model}`).map((effort) => ({ effort })) }
-        ]));
-        return runtimeProviders.map((target) =>
-          target.type === "openai_chat_completions" ? { ...target, modelMetadata } : target
-        );
+        if (process.env.CCR_DESKTOP_EFFORT_VARIANTS !== "1") return runtimeProviders;
+        const metadataByProtocol = new Map<string, Record<string, { supportedReasoningLevels: { effort: string }[] }>>();
+        return runtimeProviders.map((target) => {
+          if (target.type !== "openai_chat_completions" && target.type !== "openai_responses" &&
+              target.type !== "anthropic_messages") return target;
+          let modelMetadata = metadataByProtocol.get(target.type);
+          if (!modelMetadata) {
+            modelMetadata = Object.fromEntries(provider.models.flatMap((model) => {
+              const efforts = desktopEfforts(config, `${provider.name}/${model}`, target.type);
+              return efforts.length ? [[model, { supportedReasoningLevels: efforts.map((effort) => ({ effort })) }]] : [];
+            }));
+            metadataByProtocol.set(target.type, modelMetadata);
+          }
+          return Object.keys(modelMetadata).length ? { ...target, modelMetadata } : target;
+        });
       }),
     ...builtinToolArtifacts.providers
   ];

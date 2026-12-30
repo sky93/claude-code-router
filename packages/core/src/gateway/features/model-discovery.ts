@@ -3,7 +3,7 @@
  */
 import type { IncomingHttpHeaders } from "node:http";
 import { BUILTIN_FUSION_VISION_TOOL_NAME, effectiveContextWindowPercentFor, isGatewayProviderEnabled } from "@ccr/core/contracts/app";
-import type { ApiKeyConfig, AppConfig, ProfileConfig, ProviderModelMetadata, VirtualModelProfileConfig } from "@ccr/core/contracts/app";
+import type { ApiKeyConfig, AppConfig, GatewayProviderCapabilityProtocol, ProfileConfig, ProviderModelMetadata, VirtualModelProfileConfig } from "@ccr/core/contracts/app";
 import { claudeDesktopName, buildClaudeAppGatewayModelRoutes, resolveClaudeAppGatewayRouteModel } from "@ccr/core/agents/claude-app/gateway-routes";
 import { modelRegistryForConfig, normalizeRouteSelector, parseProviderModelSelector } from "@ccr/core/routing/model-registry";
 import { modelCatalogReasoningEffortConfig, findModelCatalogEntry, findProviderModelCatalogEntry, modelCatalogMaxInputTokens, modelCatalogMaxOutputTokens, readCatalogCapability, type ModelCatalogEntry } from "@ccr/core/gateway/model-catalog";
@@ -17,6 +17,7 @@ import { uniqueStrings } from "@ccr/core/gateway/internal/collections";
 import { contextArchiveConfigForApiKey, contextArchiveMcpEnabled } from "@ccr/core/gateway/context-archive";
 import { resolveUsageModelAttribution } from "@ccr/core/usage/model-attribution";
 import { filterModelIdsForProfile, isModelAllowedForProfile, profileForApiKey } from "@ccr/core/profiles/model-allowlist";
+import { coreGatewayProviderProtocol, desktopEffortClientProtocol } from "@ccr/core/providers/runtime-topology";
 import { getProviderCatalogModels } from "@ccr/core/providers/model-catalog";
 
 
@@ -70,11 +71,12 @@ export function isClaudeAppEffortVariant(model: string | undefined): boolean {
   return /^anthropic\/claude-ccr-e-/i.test(normalizeRouteSelector(model) ?? "");
 }
 
-export function desktopEfforts(config: AppConfig, target: string): string[] {
+export function desktopEfforts(config: AppConfig, target: string, targetProtocol?: GatewayProviderCapabilityProtocol): string[] {
   if (process.env.CCR_DESKTOP_EFFORT_VARIANTS !== "1") return [];
   const resolved = modelRegistryForConfig(config).resolveProviderModel(target);
   if (!resolved) return [];
   const { provider, model } = resolved;
+  const protocol = targetProtocol ?? coreGatewayProviderProtocol(provider, desktopEffortClientProtocol(provider, model));
   const { metadata, catalogEntry } = providerModelDiscoveryForSelector(config, target);
   const leaf = model.split("/").pop()!.toLowerCase();
   const levels = metadata?.supportedReasoningLevels?.map(level => level.effort.toLowerCase());
@@ -90,7 +92,9 @@ export function desktopEfforts(config: AppConfig, target: string): string[] {
   const astra = /^gpt-6\.3-astra(?:-\d{4}-\d{2}-\d{2})?$/.test(leaf);
   const candidates = levels ?? (astra ? ["low", "medium", "high", "xhigh"] :
     known.length ? known : Object.keys(effortLabels).filter(e => caps[e + "ReasoningEffort"] === true));
+  // The Responses adapter cannot translate ultra from Messages output_config.
   return Object.keys(effortLabels).filter(e => candidates.includes(e) &&
+    (protocol !== "openai_responses" || e !== "ultra") &&
     (!astra || ["low", "medium", "high", "xhigh"].includes(e)));
 }
 
@@ -160,11 +164,20 @@ export function prepareClaudeAppDiscoveredModelRequest(
     return undefined;
   }
   const { effort, routedModel, variant } = resolved;
-  const output = isRecord(parsedBody.output_config) ? parsedBody.output_config : {};
+  if (effort) {
+    const output = isRecord(parsedBody.output_config) ? parsedBody.output_config : {};
+    parsedBody.output_config = { ...output, effort };
+    delete parsedBody.reasoning_effort;
+    if (isRecord(parsedBody.reasoning)) {
+      const reasoning = { ...parsedBody.reasoning };
+      delete reasoning.effort;
+      parsedBody.reasoning = reasoning;
+    }
+  }
   return {
     ...(variant ? { variant: true } : {}),
     ...(effort ? { effort } : {}),
-    body: serializeJsonBodyWithModel(effort ? { ...parsedBody, output_config: { ...output, effort } } : parsedBody, routedModel),
+    body: serializeJsonBodyWithModel(parsedBody, routedModel),
     diagnostic: `${model}->${routedModel}`,
     routedModel
   };

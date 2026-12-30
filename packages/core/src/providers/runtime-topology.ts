@@ -48,6 +48,29 @@ export function providerProtocolForClientProtocol(
     : undefined;
 }
 
+export function coreGatewayProviderProtocol(
+  provider: GatewayProviderConfig,
+  clientProtocol: GatewayProviderProtocol
+): GatewayProviderProtocol | undefined {
+  const capability = providerCapabilityForClientProtocol(provider, clientProtocol);
+  const explicitCapabilities = normalizedProviderCapabilities(provider);
+  return capability?.type ?? (
+    explicitCapabilities.length === 0
+      ? providerProtocolForClientProtocol(provider, clientProtocol)
+      : undefined
+  );
+}
+
+export function desktopEffortClientProtocol(provider: GatewayProviderConfig, model: string): GatewayProviderProtocol {
+  // Multi-protocol gateways may reserve Messages for Claude only.
+  if (!/claude-/i.test(model)) {
+    const openAI = /(?:^|\/)(?:~?gpt-|o[1-9](?:-|$))/i.test(model);
+    const preferred = openAI ? "openai_responses" : "openai_chat_completions";
+    if (coreGatewayProviderProtocol(provider, preferred)) return preferred;
+  }
+  return "anthropic_messages";
+}
+
 function providerProtocolPreferenceForClient(clientProtocol: GatewayProviderProtocol): GatewayProviderProtocol[] {
   if (clientProtocol === "openai_responses") {
     return ["openai_responses", "openai_chat_completions", "anthropic_messages", "gemini_interactions"];

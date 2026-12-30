@@ -957,6 +957,36 @@ test("Desktop variants preserve providers and explicit levels and keep the defau
     .additional_model_options.every(model => !model.display_name.startsWith("Other/")));
 });
 
+test("Responses variants exclude unsupported levels and override competing effort fields", (t) => {
+  const previous = process.env.CCR_DESKTOP_EFFORT_VARIANTS;
+  process.env.CCR_DESKTOP_EFFORT_VARIANTS = "1";
+  t.after(() => {
+    if (previous === undefined) delete process.env.CCR_DESKTOP_EFFORT_VARIANTS;
+    else process.env.CCR_DESKTOP_EFFORT_VARIANTS = previous;
+  });
+  const config = createConfig({ providers: [{
+    name: "P",
+    capabilities: [{ type: "anthropic_messages", baseUrl: "https://example.test/anthropic" },
+      { type: "openai_responses", baseUrl: "https://example.test/v1" }],
+    models: ["gpt-5-mini"],
+    modelMetadata: { "gpt-5-mini": { supportedReasoningLevels: [{ effort: "xhigh" }, { effort: "ultra" }] } }
+  }] });
+  const data = createClaudeCodeModelsResponse(config).data;
+  const variant = data.find(model => model.id.includes("-e-xhigh-"));
+  assert.ok(variant);
+  assert.ok(!data.some(model => model.id.includes("-e-ultra-")));
+  const request = { model: variant.id, reasoning: { summary: "auto", effort: "low" }, reasoning_effort: "medium" };
+  const prepare = (body) => prepareClaudeAppDiscoveredModelRequest(config, "POST", "/v1/messages", Buffer.from(JSON.stringify(body)));
+  const body = JSON.parse(prepare(request).body);
+  assert.deepEqual(body.reasoning, { summary: "auto" });
+  assert.equal(body.reasoning_effort, undefined);
+  assert.equal(body.output_config.effort, "xhigh");
+  assert.equal(prepare({ ...request, model: variant.id.replace("-e-xhigh-", "-e-ultra-") }), undefined);
+  const ordinary = JSON.parse(prepare({ ...request, model: data.find(model => !model.id.includes("-e-")).id }).body);
+  assert.deepEqual(ordinary.reasoning, request.reasoning);
+  assert.equal(ordinary.reasoning_effort, "medium");
+});
+
 test("Opus context and effort stay independent across provider aliases and bootstrap windows", t => {
   const settings = { CCR_DESKTOP_EFFORT_VARIANTS: "1", CCR_CLAUDE_DESKTOP_PROVIDER: "Eden-AI" };
   for (const [name,value] of Object.entries(settings)) {

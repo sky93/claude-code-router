@@ -91,12 +91,12 @@ import { modelRegistryForConfig, normalizeRouteSelector, parseProviderModelSelec
 import {
   activeProviderCredentials,
   parseProviderCredentialInternalName,
-  normalizedProviderCapabilities,
+  coreGatewayProviderProtocol,
+  desktopEffortClientProtocol,
   normalizeProviderProtocol,
   providerCapabilityForClientProtocol,
   providerCapabilityInternalName,
   providerCredentialInternalName,
-  providerProtocolForClientProtocol,
   sanitizeHeaderValue,
   sortProviderCredentialsForConfig,
   toCoreGatewayProviders
@@ -1198,12 +1198,9 @@ function resolveCcrGatewayRoute(
   }
 
   const parsedSelector = parseProviderModelSelector(publicModel);
-  // Multi-protocol gateways may reserve Messages for Claude only.
-  const variant = readHeader(requestInput.request?.headers, "x-ccr-desktop-effort");
-  const openAI = /(?:^|\/)(?:~?gpt-|o[1-9](?:-|$))/i.test(resolved.model);
-  const preferredProtocol = variant && protocol === "anthropic_messages" && !/claude-/i.test(resolved.model)
-    ? (openAI ? "openai_responses" : "openai_chat_completions") : protocol;
-  const preferred = coreGatewayProviderProtocol(resolved.provider, preferredProtocol) ? preferredProtocol : protocol;
+  const variant = readHeader(headers, "x-ccr-desktop-effort");
+  const preferred = variant && protocol === "anthropic_messages"
+    ? desktopEffortClientProtocol(resolved.provider, resolved.model) : protocol;
   const targetProtocol = coreGatewayProviderProtocol(resolved.provider, preferred);
   let targetProviderName = coreGatewayProviderSelectorName(
     resolved.provider,
@@ -1219,6 +1216,10 @@ function resolveCcrGatewayRoute(
   const credentialNames = credentials.map((credential) =>
     providerCredentialInternalName(resolved.provider, targetProtocol, credential));
   const explicitCredential = parsedSelector?.provider.toLowerCase().includes("::cred:");
+  const pinned = parseProviderCredentialInternalName(parsedSelector?.provider.toLowerCase());
+  const pinnedName = pinned && credentialNames.find((name) =>
+    name.toLowerCase() === `${pinned.providerId}::${targetProtocol}::cred:${pinned.credentialSlug}`
+  );
   // Rebind the host's ordered chain to the selected protocol, retaining the
   // provider and credential identity of each eligible entry.
   const hostChain = (readHeader(headers, "x-target-providers") ?? "").split(",")
@@ -1229,11 +1230,17 @@ function resolveCcrGatewayRoute(
     const selectedNames = hostChain.map(({ providerId, credentialSlug }) =>
       `${providerId}::${targetProtocol}::cred:${credentialSlug}`
     ).filter((name) => credentialNames.includes(name));
+    if (explicitCredential && (!pinnedName || !selectedNames.includes(pinnedName))) {
+      throw new Error("The pinned credential is not eligible for this request.");
+    }
     if (selectedNames.length === 0) {
       throw new Error("No host-selected credentials are available for the routed provider.");
     }
-    targetProviderName = selectedNames[0];
-    targetProviders = selectedNames.map((providerName) => ({ providerName }));
+    targetProviderName = pinnedName ?? selectedNames[0];
+    targetProviders = (pinnedName ? [pinnedName] : selectedNames).map((providerName) => ({ providerName }));
+  } else if (explicitCredential) {
+    if (!pinnedName) throw new Error("The pinned credential is not available for the routed provider.");
+    targetProviderName = pinnedName;
   } else if (!explicitCredential && credentialNames.length > 0) {
     targetProviders = credentialNames.map((providerName) => ({ providerName }));
   }
@@ -1303,19 +1310,6 @@ function authenticatedProfileProviderName(
 
 function requestBodyWithModel(body: Record<string, unknown>, model: string): Record<string, unknown> {
   return body.model === model ? body : { ...body, model };
-}
-
-function coreGatewayProviderProtocol(
-  provider: GatewayProviderConfig,
-  clientProtocol: GatewayProviderProtocol
-): GatewayProviderProtocol | undefined {
-  const capability = providerCapabilityForClientProtocol(provider, clientProtocol);
-  const explicitCapabilities = normalizedProviderCapabilities(provider);
-  return capability?.type ?? (
-    explicitCapabilities.length === 0
-      ? providerProtocolForClientProtocol(provider, clientProtocol)
-      : undefined
-  );
 }
 
 function coreGatewayProviderSelectorName(

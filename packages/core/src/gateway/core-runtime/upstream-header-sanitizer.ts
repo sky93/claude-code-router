@@ -9,6 +9,7 @@ import {
   normalizeDeepSeekCacheUsage,
   normalizeDeepSeekCacheUsageStream
 } from "@ccr/core/gateway/features/opencode-cache-usage";
+import { isRecord } from "@ccr/core/gateway/internal/value";
 import { sdkCompatibleTokenHeaderNames } from "@ccr/core/gateway/internal/shared";
 
 type UpstreamRequest = {
@@ -311,20 +312,27 @@ function withDesktopEffort(input: ProviderPluginRequestInput): unknown {
       !body || typeof body !== "object" || Array.isArray(body) || Buffer.isBuffer(body)) return body;
   // The Responses adapter already translates output_config.effort using
   // the current target's supported levels, including on fallback attempts.
-  if (input.targetProviderConfig?.type !== "openai_chat_completions") return body;
+  const target = input.targetProviderConfig;
+  if (target?.type !== "openai_chat_completions" && target?.type !== "anthropic_messages") return body;
   const next = { ...body } as Record<string, unknown>;
+  const model = typeof next.model === "string" ? next.model.trim().toLowerCase() : undefined;
+  const metadata = Object.entries(target.modelMetadata ?? {}).find(([id]) =>
+    id.trim().toLowerCase() === model
+  )?.[1];
+  const supported = metadata?.supportedReasoningLevels?.some((level) => level.effort === effort);
+  if (target.type === "anthropic_messages") {
+    if (supported || !isRecord(next.output_config)) return body;
+    const output = { ...next.output_config };
+    delete output.effort;
+    if (Object.keys(output).length) next.output_config = output;
+    else delete next.output_config;
+    return next;
+  }
   delete next.output_config;
   delete next.thinking;
   delete next.reasoning;
-  const model = typeof next.model === "string" ? next.model.trim().toLowerCase() : undefined;
-  const metadata = Object.entries(input.targetProviderConfig.modelMetadata ?? {}).find(([id]) =>
-    id.trim().toLowerCase() === model
-  )?.[1];
-  if (metadata?.supportedReasoningLevels?.some((level) => level.effort === effort)) {
-    next.reasoning_effort = effort;
-  } else {
-    delete next.reasoning_effort;
-  }
+  if (supported) next.reasoning_effort = effort;
+  else delete next.reasoning_effort;
   return next;
 }
 

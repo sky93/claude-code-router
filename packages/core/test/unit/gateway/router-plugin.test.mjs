@@ -1042,6 +1042,14 @@ test("#1923 the core route preserves the host's eligible credential order and ex
       request: { method: "POST", url: "/v1/chat/completions", headers: { "x-target-providers": eligible.join(",") } } });
     assert.deepEqual(result.targetProviders.map(target => target.providerName), eligible);
   }
+  const resolvePinned = (eligible) => resolver.resolve({
+    requestBody: { model: `${second}/model`, messages: [] },
+    request: { method: "POST", url: "/v1/chat/completions", headers: { "x-target-providers": eligible.join(",") } }
+  });
+  assert.equal(resolvePinned([first, second]).targetProviderName, second);
+  assert.deepEqual(resolvePinned([first, second]).targetProviders, [{ providerName: second }]);
+  assert.throws(() => resolvePinned([first]), /pinned credential is not eligible/);
+
 });
 
 test("Desktop protocol switches keep the host's credential order and exclusions", async () => {
