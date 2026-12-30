@@ -88,7 +88,7 @@ test("codex catalog publishes configured provider model descriptions", () => {
   assert.equal(model.description, "Fast sidecar model for simple code search.");
 });
 
-test("codex catalog uses model catalog capabilities for known text models", () => {
+test("codex catalog uses refreshed DeepSeek Chat text and reasoning capabilities", () => {
   const model = catalogModelFor({
     Providers: [
       { name: "deepseek", type: "openai_chat_completions", models: ["deepseek-chat"] }
@@ -98,7 +98,7 @@ test("codex catalog uses model catalog capabilities for known text models", () =
   assert.deepEqual(model.input_modalities, ["text"]);
   assert.equal(model.supports_parallel_tool_calls, true);
   assert.equal(model.supports_search_tool, false);
-  assert.equal(model.supports_reasoning_summaries, false);
+  assert.equal(model.supports_reasoning_summaries, true);
   assert.equal(model.supports_image_detail_original, false);
   assert.deepEqual(model.supported_reasoning_levels, []);
   assert.equal(model.default_reasoning_level, null);

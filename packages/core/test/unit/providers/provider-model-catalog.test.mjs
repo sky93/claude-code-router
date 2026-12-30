@@ -68,7 +68,7 @@ test("Claude CLI bootstrap returns catalog-derived model configuration from mode
   assert.ok(route);
   assert.equal(option.id, `${route.id}[1m]`);
   assert.equal(option.model, `${route.id}[1m]`);
-  assert.equal(option.display_name, "Zhipu AI (China) - Coding Plan/GLM-5.2 (1M context)");
+  assert.equal(option.display_name, "Zhipu AI (China) - Coding Plan/GLM 5.2 (1M context)");
   assert.equal(option.max_input_tokens, 1_049_000);
   assert.equal(option.max_tokens, 1_048_576);
   assert.equal(option.capabilities.context_window.max_input_tokens, 1_049_000);
