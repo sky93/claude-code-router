@@ -27,7 +27,7 @@ var (
 	pathHint         = regexp.MustCompile(`(?:^|[^[:alnum:]_])\.(?:ssh|aws)(?:\b|/)|/etc/(?:passwd|shadow)\b`)
 	privateBlock     = regexp.MustCompile(`(?s)-----BEGIN [^-\r\n]{1,100}-----.*?(?:-----END [^-\r\n]{1,100}-----|$)`)
 	knownToken       = regexp.MustCompile(`(?i)\b(?:sk-ant-[A-Za-z0-9_\-]*|sk-[A-Za-z0-9_\-]+|AIza[A-Za-z0-9_\-]+|ghp_[A-Za-z0-9_\-]+)`)
-	bearerToken      = regexp.MustCompile(`(?i)\bBearer[\t ]+[^\s"'<>;,]+`)
+	bearerToken      = regexp.MustCompile(`(?i)\bBearer[\p{Cc}\p{Z}]+[^\p{Cc}\p{Z}"'<>;,]+`)
 	envAssignment    = regexp.MustCompile(`\b([A-Za-z_][A-Za-z0-9_]*[\t ]*=[\t ]*)(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s;|&<>]+)`)
 	redactableURL    = regexp.MustCompile(`(?i)\b(?:https?://|ftp://|www\.)[^\s"'<>]+`)
 	secretField      = regexp.MustCompile(`(?:apikey|authorization|cookie|credentials?|passwd|password|privatekey|secret(?:key)?|token)$`)

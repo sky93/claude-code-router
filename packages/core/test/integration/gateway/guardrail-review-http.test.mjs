@@ -97,6 +97,11 @@ test("guardrail review authenticates, redacts, and falls back through native CCR
     const denied = await post(adapter, JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "WebFetch", tool_input: { url: "https://dpaste.org/example" } }), reviewerKey);
     assert.equal(denied.status, 200);
     assert.equal((await denied.json()).hookSpecificOutput?.permissionDecision, "deny");
+    const relativeSettings = await post(adapter, JSON.stringify({
+      hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "touch '.claude/settings.json'" }
+    }), reviewerKey);
+    assert.equal(relativeSettings.status, 200);
+    assert.equal((await relativeSettings.json()).hookSpecificOutput?.permissionDecision, "deny");
     const invalidPrompt = await post(adapter + "?event=UserPromptSubmit", "{", reviewerKey);
     assert.equal(invalidPrompt.status, 200);
     assert.equal((await invalidPrompt.json()).decision, "block");
@@ -163,8 +168,14 @@ test("guardrail review authenticates, redacts, and falls back through native CCR
 
     await gateway.updateConfig({ ...config, guardrail: { ...config.guardrail, models: [selectors[2]] } });
     assert.equal(gateway.getStatus().pid, status.pid, "editing reviewer settings does not restart the core");
-    const reviewedHook = await post(adapter, JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "WebFetch", tool_input: { url: "https://example.invalid" } }), reviewerKey);
+    const reviewedHook = await post(adapter, JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "WebFetch", tool_input: {
+      url: "https://example.invalid", headers: { Cookie: "opaque-cookie-fixture" }, credentials: { value: "opaque-credential-fixture" }
+    } }), reviewerKey);
     assert.equal((await reviewedHook.json()).hookSpecificOutput.permissionDecision, "deny");
+    const reviewedPrompt = JSON.stringify(attempts.at(-1).body);
+    assert.match(reviewedPrompt, /Cookie/);
+    assert.match(reviewedPrompt, /credentials/);
+    assert.doesNotMatch(reviewedPrompt, /opaque-(?:cookie|credential)-fixture/);
     const promptHook = await post(adapter, JSON.stringify({ hook_event_name: "UserPromptSubmit", prompt: "Inspect https://example.invalid" }), reviewerKey);
     assert.equal((await promptHook.json()).decision, "block");
   } finally {

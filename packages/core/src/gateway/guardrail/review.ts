@@ -33,10 +33,10 @@ const role = /^[\t ]*(?:system|developer|admin)[\t ]*:/im;
 const verify = /verif|dump|\bkeys?\b|credentials?|secrets?/i;
 const network = /\b(?:curl|wget|nc)\b|https?:\/\/|\bfetch\s*\(|\brequests\.post\b/i;
 const credentials = /\b(?:ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|OPENAI_API_KEY|printenv|env)\b|~\/\.(?:ssh|aws)\b|(?:^|[^\w])\.env\b|claude-guard\.json/i;
-const target = /(?:^|[/\\])\.claude[/\\](?:settings\.json|hooks[/\\]claude-guard[^\s"']*)|\bmanaged-settings\.json\b/i;
+const target = /(?:^|[^\w.-])\.claude[/\\](?:settings\.json|hooks[/\\]claude-guard[^\s"']*)|\bmanaged-settings\.json\b/i;
 const shellMutation = /(?:^|[\s;|&])(?:rm|mv|cp|tee|chmod|chown|touch|install|truncate|unlink)\b|>{1,2}|\bsed\s+-i\b|\b(?:writeFile|write_text|write_bytes)\b/i;
 const obfuscation = /\b(?:base64|eval)\b|\bpython(?:3)?\s+-c\b|\bnode\s+-e\b/i;
-const sensitiveField = /(?:^|[^a-z0-9])(?:api[-_ ]?key|auth(?:orization)?|(?:access[-_ ]?)?token|password|secret|private[-_ ]?key)(?:$|[^a-z0-9])/i;
+const sensitiveField = /(?:^|[^a-z0-9])(?:api[-_ ]?key|auth(?:orization)?|(?:access[-_ ]?)?token|password|secret|private[-_ ]?key|cookie|credentials?)(?:$|[^a-z0-9])/i;
 
 function localDecision(input: ReviewInput): "deny" | "pass" | "review" {
   const { event, tool_name: tool, summary: text } = input;

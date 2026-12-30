@@ -293,7 +293,7 @@ func TestPrivateFilesAndURL(t *testing.T) {
 func TestTierOneAuditRedaction(t *testing.T) {
 	home, hooks := fixtureHome(t)
 	writeConfig(t, hooks, "https://classifier.example.invalid", 5000, 0600)
-	_, stdout, stderr := invoke(home, preToolUse, hookJSON(preToolUse, "Bash", "CANARYDROP "+fixtureSensitiveText()))
+	_, stdout, stderr := invoke(home, preToolUse, hookJSON(preToolUse, "Bash", "CANARYDROP "+fixtureSensitiveText()+" Bearer\nopaque-fixture-credential"))
 	if stderr != "" {
 		t.Fatalf("unexpected stderr: %q", stderr)
 	}

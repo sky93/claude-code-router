@@ -1059,7 +1059,7 @@ function App() {
     return normalized;
   }
 
-  async function persistConfig(config: AppConfig, setError: (message: string) => void, options?: AppSaveConfigOptions, feedbackTarget: ConfigSaveFeedbackTarget = "global"): Promise<boolean> {
+  async function persistConfig(config: AppConfig, setError: (message: string) => void, options?: AppSaveConfigOptions, feedbackTarget: ConfigSaveFeedbackTarget = "global", only?: "guardrail"): Promise<boolean> {
     const requestId = ++autoSaveRequestId.current;
     if (autoSaveTimer.current !== undefined) {
       window.clearTimeout(autoSaveTimer.current);
@@ -1070,7 +1070,8 @@ function App() {
       theme: themePreference
     });
     if (!window.ccr) {
-      syncConfigState(configWithTheme);
+      if (only) commitConfigSave({ ...currentSaved.current, [only]: configWithTheme[only] }, currentSaved.current, only);
+      else syncConfigState(configWithTheme);
       return true;
     }
 
@@ -1089,7 +1090,7 @@ function App() {
     let committed = false;
     try {
       const saveOptions = options ?? (deferProfileApplyOnSave ? { applyProfile: false } : undefined);
-      await enqueueConfigSave(configWithTheme, saveOptions);
+      await enqueueConfigSave(configWithTheme, saveOptions, only);
       committed = true;
       if (showSaveFeedback && (autoSaveRequestId.current === requestId || JSON.stringify(currentDraft.current) === key)) {
         setConfigSaveState("saved");
@@ -1116,15 +1117,22 @@ function App() {
     }
   }
 
-  function enqueueConfigSave(config: AppConfig, options?: AppSaveConfigOptions): Promise<AppConfig> {
-    const baseDraft = currentDraft.current;
+  function commitConfigSave(saved: AppConfig, base: AppConfig, only?: "guardrail") {
+    const normalized = normalizeConfig(saved);
+    const draft = reconcileSavedConfig(base, currentDraft.current, normalized, only);
+    setConfigSnapshots(normalized, normalizeConfig(draft));
+  }
+
+  function enqueueConfigSave(config: AppConfig, options?: AppSaveConfigOptions, only?: "guardrail"): Promise<AppConfig> {
+    let base = currentDraft.current;
     return configSaveQueue.current.run(
-      () => window.ccr!.saveConfig(config, options),
-      (saved) => {
-        const normalized = normalizeConfig(saved);
-        const draft = normalizeConfig(reconcileSavedConfig(baseDraft, currentDraft.current, normalized));
-        setConfigSnapshots(normalized, draft);
-      }
+      () => {
+        if (!only) return window.ccr!.saveConfig(config, options);
+        // An earlier queued save may have committed while this request waited.
+        base = currentSaved.current;
+        return window.ccr!.saveConfig({ ...base, [only]: config[only] }, options);
+      },
+      (saved) => commitConfigSave(saved, base, only)
     );
   }
 
@@ -3305,7 +3313,7 @@ function App() {
                   config: savedConfig,
                   gatewayStatus,
                   openApiKeys: () => selectNavigationItem("api-keys"),
-                  save: (guardrail, setError) => persistConfig({ ...cloneConfig(currentSaved.current), guardrail }, setError, { applyProfile: false }, "form")
+                  save: (guardrail, setError) => persistConfig({ ...cloneConfig(currentSaved.current), guardrail }, setError, { applyProfile: false }, "form", "guardrail")
                 },
                 logs: {
                   enabled: requestLogsEnabled,

@@ -119,3 +119,16 @@ test("a key-only response never replaces unrelated unsaved settings", () => {
   assert.equal(next.APIKEY, saved.APIKEY);
   assert.equal(configsEqual(next, saved), false);
 });
+
+test("a guardrail-only save commits the policy and preserves pending config edits", () => {
+  const base = createDefaultAppConfig();
+  const draft = structuredClone(base);
+  draft.Router.fallback.models = ["Provider/unsaved-model"];
+  const saved = structuredClone(base);
+  saved.guardrail = { enabled: false, models: ["Provider/reviewer"], timeout_ms: 4000, max_summary_chars: 2000 };
+
+  const next = reconcileSavedConfig(base, draft, saved, "guardrail");
+  assert.deepEqual(next.guardrail, saved.guardrail);
+  assert.deepEqual(next.Router.fallback.models, draft.Router.fallback.models);
+  assert.notDeepEqual(next, saved);
+});

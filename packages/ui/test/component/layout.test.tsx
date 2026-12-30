@@ -47,7 +47,7 @@ test("guardrails show the configured reviewer order and only safe policy actions
   };
   const html = renderToStaticMarkup(<GuardrailsView config={config} gatewayStatus={fallbackGatewayStatus} openApiKeys={() => undefined} save={async () => true} />);
 
-  assert.ok(html.indexOf("Fixture Provider/second") < html.indexOf("Fixture Provider/first"));
+  assert.deepEqual(Array.from(html.matchAll(/>Fixture Provider\/(first|second)<\//g), (match) => match[1]), ["second", "first"]);
   assert.match(html, /Dedicated review key/);
   assert.doesNotMatch(html, /Primary gateway key|Profile gateway key|fake-review/);
   assert.match(html, /<option value="ask">Ask<\/option><option value="deny" selected="">Deny<\/option>/);

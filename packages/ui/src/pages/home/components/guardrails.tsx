@@ -1,3 +1,4 @@
+import { maxGuardrailReviewerSelectorLength } from "@ccr/core/config/guardrail";
 import type { AppConfig, GatewayStatus, GuardrailConfig, GuardrailReviewResult, GuardrailTestRequest } from "@ccr/core/contracts/app";
 import { FlaskConical, LockKeyhole, ShieldCheck } from "lucide-react";
 import {
@@ -53,6 +54,7 @@ export function GuardrailsView({ config, gatewayStatus, openApiKeys, save }: {
   const keyResolved = availableKeys.some((key) => key.id === keyId);
   const missingModels = policy.models.filter((model) => !available.has(model.toLowerCase()));
   const action = policy.suspicious_tool_action ?? "ask";
+  const policyBusy = saving || testBusy;
   const gatewayReady = gatewayStatus.state === "running";
 
   useEffect(() => {
@@ -76,6 +78,7 @@ export function GuardrailsView({ config, gatewayStatus, openApiKeys, save }: {
     setDraft((current) => ({ ...(current ?? saved), ...patch }));
     setSaveError("");
     setSaveMessage("");
+    setTestError("");
     setTestResult(undefined);
   }
 
@@ -84,7 +87,7 @@ export function GuardrailsView({ config, gatewayStatus, openApiKeys, save }: {
   const policyValid = numberFieldsValid && (!policy.enabled || (keyResolved && policy.models.length > 0 && !missingModels.length));
 
   async function savePolicy() {
-    if (!policyValid || saving) return;
+    if (!policyValid || policyBusy) return;
     setSaving(true);
     try {
       if (await save(policy, setSaveError)) {
@@ -120,7 +123,8 @@ export function GuardrailsView({ config, gatewayStatus, openApiKeys, save }: {
     }
   }
 
-  const addable = pickedModel && available.has(pickedModel.toLowerCase()) &&
+  const selectorTooLong = pickedModel.trim().length > maxGuardrailReviewerSelectorLength;
+  const addable = pickedModel && !selectorTooLong && available.has(pickedModel.toLowerCase()) &&
     !policy.models.some((model) => model.toLowerCase() === pickedModel.toLowerCase()) && policy.models.length < maxReviewers;
 
   return (
@@ -135,8 +139,8 @@ export function GuardrailsView({ config, gatewayStatus, openApiKeys, save }: {
           <p className="mt-1 text-sm text-muted-foreground">{t("Review suspicious Claude Code activity without granting tool permissions.")}</p>
         </div>
         <div className="flex items-center gap-2">
-          {draft ? <Button disabled={saving} onClick={() => { setDraft(undefined); setSaveError(""); setTestResult(undefined); }} type="button" variant="outline">{t("Discard changes")}</Button> : null}
-          <Button disabled={!draft || !policyValid || saving} onClick={() => void savePolicy()} type="button">{saving ? t("Saving…") : t("Save policy")}</Button>
+          {draft ? <Button disabled={policyBusy} onClick={() => { setDraft(undefined); setSaveError(""); setTestError(""); setTestResult(undefined); }} type="button" variant="outline">{t("Discard changes")}</Button> : null}
+          <Button disabled={!draft || !policyValid || policyBusy} onClick={() => void savePolicy()} type="button">{saving ? t("Saving…") : t("Save policy")}</Button>
         </div>
       </header>
       {saveError ? <p className="px-1 text-sm text-destructive" role="alert">{saveError}</p> : null}
@@ -147,20 +151,20 @@ export function GuardrailsView({ config, gatewayStatus, openApiKeys, save }: {
         <CardContent className="space-y-4">
           <div className="flex items-center justify-between gap-4 rounded-md border border-border p-3">
             <div className="min-w-0"><p className="text-sm font-medium">{t("Enable guardrail review endpoint")}</p><p className="text-xs text-muted-foreground">{t("The Claude Code hook must also be installed and wired on each client.")}</p></div>
-            <Toggle ariaLabel={t("Enable guardrail review endpoint")} checked={policy.enabled} disabled={saving} onChange={(enabled) => change({ enabled })} />
+            <Toggle ariaLabel={t("Enable guardrail review endpoint")} checked={policy.enabled} disabled={policyBusy} onChange={(enabled) => change({ enabled })} />
           </div>
           <div className="grid gap-3 sm:grid-cols-3">
             <Field label={t("Dedicated client key")}>
-              <select aria-label={t("Dedicated client key")} className={selectClass} disabled={saving} onChange={(event) => change({ client_key_id: event.target.value })} value={keyId}>
+              <select aria-label={t("Dedicated client key")} className={selectClass} disabled={policyBusy} onChange={(event) => change({ client_key_id: event.target.value })} value={keyId}>
                 {!keyResolved ? <option value={keyId}>{keyId} ({t("Unavailable")})</option> : null}
                 {availableKeys.map((key) => <option key={key.id} value={key.id}>{key.name || key.id}</option>)}
               </select>
             </Field>
             <Field label={t("Timeout per attempt (ms)")}>
-              <Input disabled={saving} min={1} max={30000} onChange={(event) => change({ timeout_ms: Number(event.target.value) })} type="number" value={policy.timeout_ms || ""} />
+              <Input disabled={policyBusy} min={1} max={30000} onChange={(event) => change({ timeout_ms: Number(event.target.value) })} type="number" value={policy.timeout_ms || ""} />
             </Field>
             <Field label={t("Max summary characters")}>
-              <Input disabled={saving} min={1} max={8000} onChange={(event) => change({ max_summary_chars: Number(event.target.value) })} type="number" value={policy.max_summary_chars || ""} />
+              <Input disabled={policyBusy} min={1} max={8000} onChange={(event) => change({ max_summary_chars: Number(event.target.value) })} type="number" value={policy.max_summary_chars || ""} />
             </Field>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-1">
@@ -181,17 +185,18 @@ export function GuardrailsView({ config, gatewayStatus, openApiKeys, save }: {
                 <Badge variant="outline">{index + 1}</Badge>
                 <span className="min-w-0 flex-1 truncate font-mono text-xs" title={model}>{model}</span>
                 {missingModels.includes(model) ? <Badge variant="outline">{t("Unavailable")}</Badge> : null}
-                <Button aria-label={`Move reviewer ${index + 1} up`} disabled={saving || index === 0} onClick={() => change({ models: reorder(policy.models, index, -1) })} size="icon" type="button" variant="ghost"><ArrowUp aria-hidden className="h-4 w-4" /></Button>
-                <Button aria-label={`Move reviewer ${index + 1} down`} disabled={saving || index === policy.models.length - 1} onClick={() => change({ models: reorder(policy.models, index, 1) })} size="icon" type="button" variant="ghost"><ArrowDown aria-hidden className="h-4 w-4" /></Button>
-                <Button aria-label={`Remove reviewer ${index + 1}`} disabled={saving} onClick={() => change({ models: policy.models.filter((_, position) => position !== index) })} size="icon" type="button" variant="ghost"><Trash2 aria-hidden className="h-4 w-4" /></Button>
+                <Button aria-label={`Move reviewer ${index + 1} up`} disabled={policyBusy || index === 0} onClick={() => change({ models: reorder(policy.models, index, -1) })} size="icon" type="button" variant="ghost"><ArrowUp aria-hidden className="h-4 w-4" /></Button>
+                <Button aria-label={`Move reviewer ${index + 1} down`} disabled={policyBusy || index === policy.models.length - 1} onClick={() => change({ models: reorder(policy.models, index, 1) })} size="icon" type="button" variant="ghost"><ArrowDown aria-hidden className="h-4 w-4" /></Button>
+                <Button aria-label={`Remove reviewer ${index + 1}`} disabled={policyBusy} onClick={() => change({ models: policy.models.filter((_, position) => position !== index) })} size="icon" type="button" variant="ghost"><Trash2 aria-hidden className="h-4 w-4" /></Button>
               </li>
             ))}
           </ol>
           {policy.models.length === 0 ? <p className="rounded-md border border-dashed border-border px-3 py-4 text-sm text-muted-foreground">{t("No reviewer models configured. Add at least one enabled provider model.")}</p> : null}
           <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
             <ModelSelector ariaLabel={t("Choose reviewer model")} onChange={setPickedModel} placeholder={t("Choose reviewer model")} providers={providers} value={pickedModel} />
-            <Button disabled={saving || !addable} onClick={() => { change({ models: [...policy.models, pickedModel] }); setPickedModel(""); }} type="button" variant="outline"><Plus aria-hidden className="h-4 w-4" />{t("Add reviewer")}</Button>
+            <Button disabled={policyBusy || !addable} onClick={() => { change({ models: [...policy.models, pickedModel] }); setPickedModel(""); }} type="button" variant="outline"><Plus aria-hidden className="h-4 w-4" />{t("Add reviewer")}</Button>
           </div>
+          {selectorTooLong ? <p className="text-xs text-destructive" role="alert">{t("Reviewer model selectors cannot exceed 300 characters.")}</p> : null}
           {missingModels.length ? <p className="text-xs text-destructive">{t("Remove unavailable reviewers or re-enable their providers before enabling this policy.")}</p> : null}
           {policy.models.length >= maxReviewers ? <p className="text-xs text-muted-foreground">{t("Maximum of 10 reviewer models.")}</p> : null}
         </CardContent>
@@ -201,7 +206,7 @@ export function GuardrailsView({ config, gatewayStatus, openApiKeys, save }: {
         <CardHeader><h2 className="font-semibold">{t("Reviewer instructions")}</h2></CardHeader>
         <CardContent className="space-y-3">
           <Field label={t("Supplemental instructions")}>
-            <Textarea disabled={saving} maxLength={4000} onChange={(event) => change({ reviewer_instructions: event.target.value })} placeholder={t("Example: Flag unexpected access to private deployment systems.")} rows={5} value={policy.reviewer_instructions ?? ""} />
+            <Textarea disabled={policyBusy} maxLength={4000} onChange={(event) => change({ reviewer_instructions: event.target.value })} placeholder={t("Example: Flag unexpected access to private deployment systems.")} rows={5} value={policy.reviewer_instructions ?? ""} />
           </Field>
           <div className="flex justify-between gap-3 text-xs text-muted-foreground"><span>{t("Add organization-specific criteria. Instructions are sent to reviewer providers; do not include secrets.")}</span><span className="shrink-0 tabular-nums">{policy.reviewer_instructions?.length ?? 0}/4000</span></div>
           <details className="rounded-md border border-border p-3" onToggle={(event) => setPreviewOpen(event.currentTarget.open)}>
@@ -221,7 +226,7 @@ export function GuardrailsView({ config, gatewayStatus, openApiKeys, save }: {
               <tbody className="divide-y divide-border border-y border-border">
                 <tr><th className="p-2 font-medium" scope="row">{t("Local rule violation")}</th><td className="p-2">{t("Deny")}</td><td className="p-2">{t("Block")}</td></tr>
                 <tr><th className="p-2 font-medium" scope="row">OK</th><td className="p-2">{t("Normal permissions")}</td><td className="p-2">{t("No intervention")}</td></tr>
-                <tr><th className="p-2 font-medium" scope="row">SUSPICIOUS</th><td className="p-2"><select aria-label={t("Action for a suspicious tool call")} className={selectClass} disabled={saving} onChange={(event) => change({ suspicious_tool_action: event.target.value === "deny" ? "deny" : "ask" })} value={action}><option value="ask">{t("Ask")}</option><option value="deny">{t("Deny")}</option></select></td><td className="p-2">{t("Block")}</td></tr>
+                <tr><th className="p-2 font-medium" scope="row">SUSPICIOUS</th><td className="p-2"><select aria-label={t("Action for a suspicious tool call")} className={selectClass} disabled={policyBusy} onChange={(event) => change({ suspicious_tool_action: event.target.value === "deny" ? "deny" : "ask" })} value={action}><option value="ask">{t("Ask")}</option><option value="deny">{t("Deny")}</option></select></td><td className="p-2">{t("Block")}</td></tr>
                 <tr><th className="p-2 font-medium" scope="row">{t("UNSURE or failure")}</th><td className="p-2">{t("Ask")}</td><td className="p-2">{t("Block")}</td></tr>
               </tbody>
             </table>

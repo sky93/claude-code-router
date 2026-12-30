@@ -1,5 +1,7 @@
 import type { GuardrailConfig } from "@ccr/core/contracts/app";
 
+export const maxGuardrailReviewerSelectorLength = 300;
+
 export function normalizeGuardrailConfig(value: unknown): GuardrailConfig | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const guardrail = value as Record<string, unknown>;
@@ -11,7 +13,7 @@ export function normalizeGuardrailConfig(value: unknown): GuardrailConfig | unde
     enabled: guardrail.enabled === true,
     models: Array.isArray(guardrail.models)
       ? [...new Set(guardrail.models.filter((item): item is string => typeof item === "string")
-        .map((item) => item.trim()).filter((item) => item && item.length <= 300))].slice(0, 10)
+        .map((item) => item.trim()).filter((item) => item && item.length <= maxGuardrailReviewerSelectorLength))].slice(0, 10)
       : [],
     timeout_ms: bounded(guardrail.timeout_ms, 4000, 30_000),
     max_summary_chars: bounded(guardrail.max_summary_chars, 2000, 8000),
