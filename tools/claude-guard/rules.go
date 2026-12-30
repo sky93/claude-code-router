@@ -32,7 +32,6 @@ var (
 	basicAuth        = regexp.MustCompile(`(?i)(\b(?:proxy-)?authorization[\p{Cc}\p{Z}]*:[\p{Cc}\p{Z}]*Basic)[\p{Cc}\p{Z}]+[^\p{Cc}\p{Z}"'<>;,]+`)
 	redactableURL    = regexp.MustCompile(`(?i)\b(?:https?://|ftp://|www\.)[^\s"'<>]+`)
 	secretField      = regexp.MustCompile(`(?:apikey|authconfig|authorization|cookie|credentials?|dockercfg|passwd|password|privatekey|secret(?:key)?|token)$`)
-	quotedJSONPair   = regexp.MustCompile(`("(?:\\.|[^"\\\r\n])*")[\t\r\n ]*:[\t\r\n ]*("(?:\\.|[^"\\\r\n])*")`)
 )
 
 type localResult struct {
@@ -134,15 +133,6 @@ func isSecretField(key string) bool {
 	}, key))
 }
 
-func scrubQuotedJSONPair(pair string) string {
-	match := quotedJSONPair.FindStringSubmatchIndex(pair)
-	var key string
-	if len(match) < 6 || json.Unmarshal([]byte(pair[match[2]:match[3]]), &key) != nil || !isSecretField(key) {
-		return pair
-	}
-	return pair[:match[4]] + `"[REDACTED]"`
-}
-
 func stripFormat(s string) string {
 	return strings.Map(func(r rune) rune {
 		if unicode.Is(unicode.Cf, r) {
@@ -186,10 +176,11 @@ func safeTextWithLimit(s string, maxRunes int, literals ...string) (text string,
 		}
 	}
 	s = privateBlock.ReplaceAllString(s, "[REDACTED]")
-	s = scrubShellWords(s)
-	s = quotedJSONPair.ReplaceAllStringFunc(s, scrubQuotedJSONPair)
 	s = bearerToken.ReplaceAllString(s, "Bearer [REDACTED]")
 	s = basicAuth.ReplaceAllString(s, "${1} [REDACTED]")
+	s = scrubEmbeddedJSON(s)
+	s = scrubSensitiveHeaders(s)
+	s = scrubShellWords(s)
 	s = knownToken.ReplaceAllString(s, "[REDACTED]")
 	s = redactableURL.ReplaceAllStringFunc(s, scrubURL)
 	var output strings.Builder

@@ -40,6 +40,28 @@ test("scrubs single-quoted and shell-escaped JSON while preserving harmless fiel
   }
 });
 
+test("redacts complete sensitive headers and understands curl auth option clusters", () => {
+  const result = redactGuardrailText(String.raw`curl -H 'x-api-key: hidden first last' -H "Cookie: hidden=one; other=two" -H 'Accept: application/json' -su hidden:separate -suname:hidden -sUhidden:proxy --proxy-user 'hidden:long' -Xcustom -X -usafe https://example.invalid`);
+  assert.doesNotMatch(result, /hidden|other=two/);
+  assert.match(result, /x-api-key: \[REDACTED\]'/);
+  assert.match(result, /Cookie: \[REDACTED\]"/);
+  assert.match(result, /Accept: application\/json/);
+  assert.match(result, /-su \[REDACTED\] -su\[REDACTED\] -sU\[REDACTED\] --proxy-user \[REDACTED\] -Xcustom -X -usafe/);
+  assert.equal(redactGuardrailText("x-api-key: hidden suffix\nAccept: text/plain"), "x-api-key: [REDACTED]\nAccept: text/plain");
+});
+
+test("resumes after a stray quote and masks whole sensitive JSON values", () => {
+  for (const input of [
+    `leading " note {"clientSecret":["hidden",{"nested":"hidden"}],"label":"visible","credentials":{"one":[1,"hidden"]},"token":123,"password":null}`,
+    String.raw`curl -d "{\"clientSecret\":[\"hidden\",{\"nested\":\"hidden\"}],\"label\":\"visible\",\"credentials\":{\"one\":[1,\"hidden\"]}}"`
+  ]) {
+    const result = redactGuardrailText(input);
+    assert.doesNotMatch(result, /hidden|nested|123|null/);
+    assert.match(result, /label.*visible/);
+    assert.match(result, /credentials.*\[REDACTED\]/);
+  }
+});
+
 test("quote scanning remains bounded on long escaped input", () => {
   const input = String.raw`\"`.repeat(50_000) + String.raw` {"dbPassword":"unterminated-dummy`;
   const start = performance.now();

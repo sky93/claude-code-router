@@ -39,7 +39,7 @@ import { renameProviderReferences } from "./shared/provider-references";
 import {
   AppDialogStack, FeedbackStack, LightToast, MainLayout, OnboardingLayout, PersistenceFeedback, shouldCheckForUpdateOnOpen
 } from "./components/index";
-import { hasAvailableGatewayModels } from "@ccr/core/contracts/app";
+import { hasAvailableGatewayModels, type GuardrailConfig } from "@ccr/core/contracts/app";
 
 type ProfileOpenDialogState = {
   busy?: "" | "cli" | "app";
@@ -180,6 +180,7 @@ function canInstallExtensionCandidate(candidate: PluginInstallCandidate): boolea
 }
 
 function App() {
+  const [guardrailDraft, setGuardrailDraft] = useState<GuardrailConfig>();
   const [activeView, setActiveView] = useState<ViewId>("onboarding");
   const [onboardingStep, setOnboardingStep] = useState<OnboardingStepId>(() => getDefaultOnboardingStep(fallbackConfig));
   const [onboardingFinished, setOnboardingFinished] = useState(() => !window.ccr);
@@ -3311,6 +3312,8 @@ function App() {
                 },
                 guardrails: {
                   config: savedConfig,
+                  draft: guardrailDraft,
+                  setDraft: setGuardrailDraft,
                   gatewayStatus,
                   openApiKeys: () => selectNavigationItem("api-keys"),
                   save: (guardrail, setError) => persistConfig({ ...cloneConfig(currentSaved.current), guardrail }, setError, { applyProfile: false }, "form", "guardrail")

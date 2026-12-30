@@ -67,11 +67,11 @@ func assignmentValueStart(text string, start int) (int, bool) {
 
 func scrubShellWords(text string) string {
 	var output strings.Builder
-	var curl, redactNext bool
+	var curl, redactNext, skipNext bool
 	for i := 0; i < len(text); {
 		if shellBoundary(text[i]) {
 			if strings.IndexByte("\n;|&()", text[i]) >= 0 {
-				curl, redactNext = false, false
+				curl, redactNext, skipNext = false, false, false
 			}
 			output.WriteByte(text[i])
 			i++
@@ -84,6 +84,7 @@ func scrubShellWords(text string) string {
 			continue
 		}
 		if valueStart, assigned := assignmentValueStart(text, i); assigned {
+			skipNext = false
 			output.WriteString(text[i:valueStart])
 			if valueStart < len(text) && !shellBoundary(text[valueStart]) {
 				i, _ = scanShellWord(text, valueStart)
@@ -95,28 +96,40 @@ func scrubShellWords(text string) string {
 		}
 
 		end, word := scanShellWord(text, i)
+		var prefix string
 		switch {
+		case skipNext:
+			skipNext = false
 		case path.Base(word) == "curl":
 			curl = true
-		case curl && (word == "-u" || word == "--user" || word == "-U" || word == "--proxy-user"):
+		case curl && word == "--":
+			curl = false
+		case curl && (word == "--user" || word == "--proxy-user"):
 			redactNext = true
 		case curl && strings.HasPrefix(word, "--user="):
-			output.WriteString("--user=[REDACTED]")
-			i = end
-			continue
+			prefix = "--user="
 		case curl && strings.HasPrefix(word, "--proxy-user="):
-			output.WriteString("--proxy-user=[REDACTED]")
-			i = end
-			continue
-		case curl && len(word) > 2 && (strings.HasPrefix(word, "-u") || strings.HasPrefix(word, "-U")):
-			output.WriteString(word[:2] + "[REDACTED]")
-			i = end
-			continue
+			prefix = "--proxy-user="
+		case curl && strings.HasPrefix(word, "-") && !strings.HasPrefix(word, "--"):
+			// https://curl.se/docs/manpage.html lists the options that take values.
+			const shortWithValue = "AbcCdDeEFHhKmoPQrtTuUwXxYyz"
+			for j := 1; j < len(word); j++ {
+				if !strings.ContainsRune(shortWithValue, rune(word[j])) {
+					continue
+				}
+				auth := word[j] == 'u' || word[j] == 'U'
+				if j+1 == len(word) {
+					redactNext, skipNext = auth, !auth
+				} else if auth {
+					prefix = word[:j+1]
+				}
+				break
+			}
 		}
-
-		// A JSON argument inside double quotes may have escaped structural
-		// quotes. Examine its decoded form, but keep the raw word if unchanged.
-		if cleaned := quotedJSONPair.ReplaceAllStringFunc(word, scrubQuotedJSONPair); cleaned != word {
+		// Keep the raw word unless its shell-decoded JSON contained a secret.
+		if prefix != "" {
+			output.WriteString(prefix + "[REDACTED]")
+		} else if cleaned := scrubEmbeddedJSON(word); cleaned != word {
 			output.WriteString(cleaned)
 		} else {
 			output.WriteString(text[i:end])

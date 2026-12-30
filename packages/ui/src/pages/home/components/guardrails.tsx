@@ -5,6 +5,7 @@ import {
   ArrowDown, ArrowUp, Badge, Button, Card, CardContent, CardHeader, Field, Input, Plus,
   Textarea, Toggle, Trash2, useAppErrorText, useAppText, useEffect, useMemo, useState
 } from "../shared/index";
+import type { Dispatch, SetStateAction } from "react";
 import { ModelSelector } from "./model-selector";
 
 const defaultPolicy: GuardrailConfig = { enabled: false, models: [], timeout_ms: 4000, max_summary_chars: 2000 };
@@ -20,8 +21,10 @@ function reorder(models: string[], index: number, direction: -1 | 1) {
   return next;
 }
 
-export function GuardrailsView({ config, gatewayStatus, openApiKeys, save }: {
+export function GuardrailsView({ config, draft, setDraft, gatewayStatus, openApiKeys, save }: {
   config: AppConfig;
+  draft?: GuardrailConfig;
+  setDraft: Dispatch<SetStateAction<GuardrailConfig | undefined>>;
   gatewayStatus: GatewayStatus;
   openApiKeys: () => void;
   save: (policy: GuardrailConfig, setError: (message: string) => void) => Promise<boolean>;
@@ -29,7 +32,6 @@ export function GuardrailsView({ config, gatewayStatus, openApiKeys, save }: {
   const t = useAppText();
   const formatError = useAppErrorText();
   const saved = config.guardrail ?? defaultPolicy;
-  const [draft, setDraft] = useState<GuardrailConfig>();
   const policy = draft ?? saved;
   const [pickedModel, setPickedModel] = useState("");
   const [saving, setSaving] = useState(false);
@@ -95,7 +97,7 @@ export function GuardrailsView({ config, gatewayStatus, openApiKeys, save }: {
     setSaving(true);
     try {
       if (await save(policy, setSaveError)) {
-        setDraft(undefined);
+        setDraft((current) => current === draft ? undefined : current);
         setSaveMessage(t("Guardrail policy saved."));
       }
     } catch (error) {

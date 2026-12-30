@@ -1,3 +1,5 @@
+import { redactSensitiveHeaders, redactCurlCredentials } from "./shell-credentials";
+
 const sensitiveField = /(?:^|[^a-z0-9])(?:api[-_ ]?key|auth(?:orization)?|(?:access[-_ ]?)?token|password|secret|private[-_ ]?key|cookie|credentials?)(?:$|[^a-z0-9])/i;
 const sensitiveSuffix = /(?:apikey|authconfig|authorization|cookie|credentials?|dockercfg|passwd|password|privatekey|secret(?:key)?|token)$/;
 const assignmentName = /key|token|password|secret/i;
@@ -24,7 +26,7 @@ export function redactGuardrailText(text: string, key = ""): string {
     .replace(/\b(?:sk-(?:ant-)?|AIza|ghp_)[A-Za-z0-9_-]+/gi, redacted);
 
   const withoutJsonSecrets = redactQuotedFields(redactQuotedFields(masked, false), true);
-  return redactShellWords(withoutJsonSecrets)
+  return redactShellWords(redactCurlCredentials(redactSensitiveHeaders(withoutJsonSecrets)))
     .replace(/(https?:\/\/)[^\s/@]+@/gi, `$1${redacted}@`)
     .replace(/https?:\/\/[^\s"'<>`\\]+/gi, (url) => url.split(/[?#]/, 1)[0]);
 }
@@ -59,35 +61,50 @@ function afterWhitespace(text: string, from: number, pattern = whitespace): numb
   return from;
 }
 
+function jsonValueEnd(text: string, start: number, delimiter: string, shellEscaped: boolean): number {
+  if (text.startsWith(delimiter, start)) return nextQuote(text, start + delimiter.length, shellEscaped)?.end ?? text.length;
+  if (text[start] !== "{" && text[start] !== "[") {
+    while (start < text.length && !/[\s,}\]'";]/.test(text[start])) start++;
+    return start;
+  }
+  let depth = 0;
+  for (let i = start; i < text.length;) {
+    if (text.startsWith(delimiter, i)) {
+      const close = nextQuote(text, i + delimiter.length, shellEscaped);
+      if (!close) return text.length;
+      i = close.end;
+    } else {
+      const char = text[i++];
+      if (char === "{" || char === "[") depth++;
+      else if ((char === "}" || char === "]") && --depth === 0) return i;
+    }
+  }
+  return text.length;
+}
+
 function redactQuotedFields(text: string, shellEscaped: boolean): string {
   const chunks: string[] = [];
-  let cursor = 0;
+  let opening = nextQuote(text, 0, shellEscaped);
   let unchanged = 0;
   const delimiter = shellEscaped ? '\\"' : '"';
-  while (cursor < text.length) {
-    const opening = nextQuote(text, cursor, shellEscaped);
-    if (!opening) break;
+  while (opening) {
     const closing = nextQuote(text, opening.end, shellEscaped);
     if (!closing) break;
-    cursor = closing.end;
-    const colon = afterWhitespace(text, cursor);
-    if (text[colon] !== ":") continue;
-    const value = afterWhitespace(text, colon + 1);
-    if (!text.startsWith(delimiter, value)) continue;
-
     const rawKey = text.slice(opening.end, closing.start);
+    // A closing quote may be the next field's opening quote in surrounding prose.
+    opening = closing;
+    const colon = afterWhitespace(text, closing.end);
+    if (text[colon] !== ":") continue;
     try {
       const innerKey = shellEscaped ? rawKey.replace(/\\([\\"$`])/g, "$1") : rawKey;
       if (!isSensitiveGuardrailField(JSON.parse(`"${innerKey}"`))) continue;
     } catch { continue; }
 
-    const valueStart = value + delimiter.length;
-    const valueEnd = nextQuote(text, valueStart, shellEscaped);
-    chunks.push(text.slice(unchanged, valueStart), redacted);
-    // No reliable closing boundary: withhold the remaining contents.
-    if (!valueEnd) return chunks.join("");
-    unchanged = valueEnd.start;
-    cursor = valueEnd.end;
+    const value = afterWhitespace(text, colon + 1);
+    const end = jsonValueEnd(text, value, delimiter, shellEscaped);
+    chunks.push(text.slice(unchanged, value), delimiter, redacted, delimiter);
+    unchanged = end;
+    opening = nextQuote(text, end, shellEscaped);
   }
   return chunks.length ? chunks.join("") + text.slice(unchanged) : text;
 }
@@ -113,16 +130,12 @@ function endShellWord(text: string, from: number): number {
 }
 
 function redactShellWords(text: string): string {
-  const hasCurl = /\bcurl\b/i.test(text);
-  const candidate = /\b([A-Za-z_][A-Za-z0-9_]*)[\t ]*=|(?:^|[\s;|&()])(--user(?=[\s=])|-u(?!-))/g;
+  const candidate = /\b([A-Za-z_][A-Za-z0-9_]*)[\t ]*=/g;
   const chunks: string[] = [];
   let unchanged = 0;
   for (let match: RegExpExecArray | null; (match = candidate.exec(text));) {
-    if (match[1] ? !(assignmentName.test(match[1]) || isSensitiveGuardrailField(match[1])) : !hasCurl) continue;
-    const offset = candidate.lastIndex;
-    const value = match[1]
-      ? afterWhitespace(text, offset, horizontalSpace)
-      : afterWhitespace(text, text[offset] === "=" ? offset + 1 : offset);
+    if (!(assignmentName.test(match[1]) || isSensitiveGuardrailField(match[1]))) continue;
+    const value = afterWhitespace(text, candidate.lastIndex, horizontalSpace);
     const end = endShellWord(text, value);
     if (end === value) continue;
     chunks.push(text.slice(unchanged, value), redacted);

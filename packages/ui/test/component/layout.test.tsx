@@ -45,7 +45,7 @@ test("guardrails show the configured reviewer order and only safe policy actions
     enabled: true, models: ["Fixture Provider/second", "Fixture Provider/first"], timeout_ms: 4000, max_summary_chars: 2000,
     suspicious_tool_action: "deny"
   };
-  const html = renderToStaticMarkup(<GuardrailsView config={config} gatewayStatus={fallbackGatewayStatus} openApiKeys={() => undefined} save={async () => true} />);
+  const html = renderToStaticMarkup(<GuardrailsView config={config} setDraft={() => undefined} gatewayStatus={fallbackGatewayStatus} openApiKeys={() => undefined} save={async () => true} />);
 
   assert.deepEqual(Array.from(html.matchAll(/>Fixture Provider\/(first|second)<\//g), (match) => match[1]), ["second", "first"]);
   assert.match(html, /Dedicated review key/);
@@ -56,12 +56,25 @@ test("guardrails show the configured reviewer order and only safe policy actions
   assert.match(html, /Synthetic review summary/);
 });
 
+test("a retained policy draft is rendered while the persisted policy is disabled", () => {
+  const config = appConfigFixture();
+  config.APIKEYS = [];
+  config.Providers = [{ name: "Fixture Provider", models: ["draft-model"] }];
+  config.guardrail = { enabled: false, models: [], timeout_ms: 4000, max_summary_chars: 2000 };
+  const draft = { ...config.guardrail, enabled: true, models: ["Fixture Provider/draft-model"] };
+  const html = renderToStaticMarkup(<GuardrailsView config={config} draft={draft} setDraft={() => undefined}
+    gatewayStatus={fallbackGatewayStatus} openApiKeys={() => undefined} save={async () => true} />);
+  assert.match(html, /Disabled/);
+  assert.match(html, />Fixture Provider\/draft-model</);
+  assert.match(html, /Discard changes/);
+});
+
 test("guardrail configuration and decision labels are translated in Chinese", () => {
   const config = appConfigFixture();
   config.APIKEYS = [];
   const html = renderToStaticMarkup(
     <AppI18nContext.Provider value={appCopy.zh}>
-      <GuardrailsView config={config} gatewayStatus={fallbackGatewayStatus} openApiKeys={() => undefined} save={async () => true} />
+      <GuardrailsView config={config} setDraft={() => undefined} gatewayStatus={fallbackGatewayStatus} openApiKeys={() => undefined} save={async () => true} />
     </AppI18nContext.Provider>
   );
 

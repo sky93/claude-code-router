@@ -367,13 +367,17 @@ func TestStructuredToolSecretRedaction(t *testing.T) {
 }
 
 func TestShellCredentialRedaction(t *testing.T) {
-	const command = `PASSWORD="opaque-one"'opaque-two'opaque-three\ opaque-four curl -u "opaque-user:opaque-pass" --user=opaque-user2:opaque-pass2 -uopaque-user3:opaque-pass3 -H 'Authorization: Basic opaque-fixture-basic==' -d "{\"dbPassword\":\"opaque-fixture-escaped\",\"label\":\"visible-inline\"}" --data-binary '{"token":"opaque-fixture-literal","label":"visible-literal"}' https://example.invalid`
+	const command = `PASSWORD="opaque-one"'opaque-two'opaque-three\ opaque-four curl -u "opaque-user:opaque-pass" --user=opaque-user2:opaque-pass2 -uopaque-user3:opaque-pass3 -H 'Authorization: Basic opaque-fixture-basic==' -d "{\"dbPassword\":\"opaque-fixture-escaped\",\"label\":\"visible-inline\"}" --data-binary '{"token":"opaque-fixture-literal","label":"visible-literal"}' https://example.invalid` +
+		` -H "x-api-key: opaque-header with spaces" -H 'Cookie: session=opaque-cookie; other=value' -H 'Accept: application/json'` +
+		` -su opaque-user:opaque-pass -suname:opaque-inline -sUopaque:proxy --proxy-user='opaque name:value' -Xcustom -X -usafe` +
+		` -d "{\"clientSecret\":[\"opaque-array\", {\"nested\":\"opaque-nested\"}],\"public\":\"visible-array\"}"` +
+		` -d '{"credentials":{"nested":["opaque-object"]},"public":"visible-object","password":false}'`
 	checkSummary := func(text string) {
 		t.Helper()
 		if strings.Contains(text, "opaque-") {
 			t.Error("a synthetic credential escaped redaction")
 		}
-		for _, expected := range []string{"PASSWORD=[REDACTED]", "Authorization: Basic [REDACTED]", "visible-inline", "visible-literal", "https://example.invalid"} {
+		for _, expected := range []string{"PASSWORD=[REDACTED]", "Authorization: Basic [REDACTED]", "visible-inline", "visible-literal", "https://example.invalid", "Accept: application/json", "-Xcustom -X -usafe", "visible-array", "visible-object", "x-api-key: [REDACTED]", "Cookie: [REDACTED]", "-su [REDACTED]", "-su[REDACTED]", "-sU[REDACTED]"} {
 			if !strings.Contains(text, expected) {
 				t.Errorf("missing safe context %q", expected)
 			}
