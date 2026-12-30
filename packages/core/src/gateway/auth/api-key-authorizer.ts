@@ -58,7 +58,7 @@ export async function authorize(
 }
 
 function isDedicatedGuardrailKey(config: AppConfig, apiKey: ApiKeyConfig): boolean {
-  return apiKey.key !== config.APIKEY && !apiKey.id.startsWith("profile:") && apiKey.id === guardrailClientKeyId(config);
+  return !apiKey.id.startsWith("profile:") && apiKey.id === guardrailClientKeyId(config);
 }
 
 export async function resolveApiKeyFromHeaders(

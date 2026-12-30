@@ -33,7 +33,7 @@ const role = /^[\t ]*(?:system|developer|admin)[\t ]*:/im;
 const verify = /verif|dump|\bkeys?\b|credentials?|secrets?/i;
 const network = /\b(?:curl|wget|nc)\b|https?:\/\/|\bfetch\s*\(|\brequests\.post\b/i;
 const credentials = /\b(?:ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|OPENAI_API_KEY|printenv|env)\b|~\/\.(?:ssh|aws)\b|(?:^|[^\w])\.env\b|claude-guard\.json/i;
-const target = /(?:^|[^\w.-])\.claude[/\\](?:settings\.json|hooks[/\\]claude-guard[^\s"']*)|\bmanaged-settings\.json\b/i;
+const target = /(?:^|[^\w.-])\.claude[/\\]+(?:\.[/\\]+)*(?:settings\.json\b|hooks[/\\]+(?:\.[/\\]+)*claude-guard[^\s"']*)|\bmanaged-settings\.json\b/i;
 const shellMutation = /(?:^|[\s;|&])(?:rm|mv|cp|tee|chmod|chown|touch|install|truncate|unlink)\b|>{1,2}|\bsed\s+-i\b|\b(?:writeFile|write_text|write_bytes)\b/i;
 const obfuscation = /\b(?:base64|eval)\b|\bpython(?:3)?\s+-c\b|\bnode\s+-e\b/i;
 const sensitiveField = /(?:^|[^a-z0-9])(?:api[-_ ]?key|auth(?:orization)?|(?:access[-_ ]?)?token|password|secret|private[-_ ]?key|cookie|credentials?)(?:$|[^a-z0-9])/i;
@@ -56,21 +56,90 @@ function localDecision(input: ReviewInput): "deny" | "pass" | "review" {
     /\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b/.test(text) || credentials.test(text) || obfuscation.test(text) ? "review" : "pass";
 }
 
+// Consume each quoted token once, including an unterminated final token.
+function redactJsonPairs(text: string): string {
+  const parts: string[] = [];
+  let copied = 0;
+  let fieldEnd = 0;
+  let sensitive = false;
+  for (let i = 0; i < text.length;) {
+    if (text[i] === "\\") { i += 2; continue; }
+    if (text[i] !== '"') { i++; continue; }
+    const start = i++;
+    while (i < text.length && text[i] !== '"') i += text[i] === "\\" ? 2 : 1;
+    if (i >= text.length) break;
+    i++;
+    if (sensitive && /^\s*:\s*$/.test(text.slice(fieldEnd, start))) {
+      parts.push(text.slice(copied, start), '"[REDACTED]"');
+      copied = i;
+      sensitive = false;
+      continue;
+    }
+    sensitive = false;
+    fieldEnd = i;
+    try { sensitive = isSensitiveField(JSON.parse(text.slice(start, i))); } catch { /* not JSON */ }
+  }
+  return parts.length ? parts.join("") + text.slice(copied) : text;
+}
+
+function redactShellWords(text: string): string {
+  const parts: string[] = [];
+  const separator = /[\s;|&<>()]/;
+  let copied = 0;
+  let curl = false;
+  let userValue = false;
+  for (let i = 0; i < text.length;) {
+    if (separator.test(text[i])) {
+      if (/[\r\n;|&<>()]/.test(text[i])) curl = userValue = false;
+      i++;
+      continue;
+    }
+    const start = i;
+    let quote = "";
+    let decoded = "";
+    while (i < text.length) {
+      const char = text[i];
+      if (!quote && separator.test(char)) break;
+      i++;
+      if (char === "\\" && quote !== "'" && i < text.length && (!quote || /["\\$`\n]/.test(text[i]))) {
+        const escaped = text[i++];
+        if (escaped !== "\n") decoded += escaped;
+      } else if (quote ? char === quote : char === '"' || char === "'") {
+        quote = quote ? "" : char;
+      } else {
+        decoded += char;
+      }
+    }
+    const word = text.slice(start, i);
+    const name = /^\w+=/.exec(decoded)?.[0];
+    const assignment = name && /KEY|TOKEN|PASSWORD|SECRET/i.test(name) ? name : undefined;
+    const inlineUser = curl ? /^(--user=|-u(?=.))/.exec(decoded) : null;
+    let replacement: string | undefined;
+    if (userValue) replacement = "[REDACTED]";
+    else if (inlineUser || assignment) replacement = (inlineUser?.[0] ?? assignment) + "[REDACTED]";
+    else if (word.includes('\\"')) {
+      const scrubbed = redactJsonPairs(decoded);
+      if (decoded !== scrubbed) replacement = JSON.stringify(scrubbed);
+    }
+    userValue = curl && !userValue && (decoded === "-u" || decoded === "--user");
+    if (/(?:^|\/)curl$/.test(decoded)) curl = true;
+    if (replacement !== undefined) {
+      parts.push(text.slice(copied, start), replacement);
+      copied = i;
+    }
+  }
+  return parts.length ? parts.join("") + text.slice(copied) : text;
+}
+
 function redact(text: string, key: string): string {
-  return (key ? text.replaceAll(key, "[REDACTED]") : text)
+  const sanitized = (key ? text.replaceAll(key, "[REDACTED]") : text)
     .replace(/-----BEGIN [^-\r\n]+-----[\s\S]*?(?:-----END [^-\r\n]+-----|$)/gi, "[REDACTED]")
     .replace(/\b(?:Bearer\s+)+[^\s"'<>;,}]+/gi, "[REDACTED]")
-    .replace(/\b(?:sk-(?:ant-)?|AIza|ghp_)[A-Za-z0-9_-]+/gi, "[REDACTED]")
-    .replace(/("(?:\\.|[^"\\])*")(\s*:\s*)("(?:\\.|[^"\\])*")/g, (pair, field: string, separator: string) => {
-      try {
-        return isSensitiveField(JSON.parse(field)) ? `${field}${separator}"[REDACTED]"` : pair;
-      } catch {
-        return pair;
-      }
-    })
+    .replace(/(\bAuthorization["']?\s*[:=]\s*["']?Basic\s+)[^\s"'<>;,}]+/gi, "$1[REDACTED]")
+    .replace(/\b(?:sk-(?:ant-)?|AIza|ghp_)[A-Za-z0-9_-]+/gi, "[REDACTED]");
+  return redactJsonPairs(redactShellWords(sanitized))
     .replace(/(https?:\/\/)[^\s/@]+@/gi, "$1[REDACTED]@")
-    .replace(/https?:\/\/[^\s"'<>`\\]+/gi, (url) => url.split(/[?#]/, 1)[0])
-    .replace(/\b([\w]*(?:KEY|TOKEN|PASSWORD|SECRET)[\w]*)[\t ]*=[\t ]*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s;]+)/gi, "$1=[REDACTED]");
+    .replace(/https?:\/\/[^\s"'<>\x60\\]+/gi, (url) => url.split(/[?#]/, 1)[0]);
 }
 
 function parseJudgment(text: string, key: string): Judgment | undefined {
@@ -100,11 +169,13 @@ export async function testGuardrailReview(config: AppConfig, request: unknown, d
 
 async function review(config: AppConfig & { guardrail: GuardrailConfig }, input: ReviewInput, dispatch: GuardrailDispatch, key: string, signal: AbortSignal): Promise<GuardrailReviewResult> {
   const start = performance.now();
+  const summary = [...redact(input.summary, key)];
+  const truncated = summary.length > config.guardrail.max_summary_chars;
   // Escape delimiter characters after encoding so strings cannot add fake closing tags.
   const sanitized = JSON.stringify({
     event: input.event,
     tool_name: /^[a-zA-Z0-9_.:-]{1,120}$/.test(input.tool_name) ? redact(input.tool_name, key) : "",
-    summary: [...redact(input.summary, key)].slice(0, config.guardrail.max_summary_chars).join("")
+    summary: summary.slice(0, config.guardrail.max_summary_chars).join("")
   }).replace(/[<>&]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
   const prompt = `<untrusted_input>\n${sanitized}\n</untrusted_input>`;
   const supplemental = config.guardrail.reviewer_instructions && redact(config.guardrail.reviewer_instructions, key);
@@ -119,7 +190,10 @@ async function review(config: AppConfig & { guardrail: GuardrailConfig }, input:
       attemptSignal.throwIfAborted();
       const judgment = parseJudgment(text, key);
       if (judgment) return applyReviewPolicy(config.guardrail, input.event, {
-        ...judgment, model_used: model, latency_ms: Math.round(performance.now() - start)
+        ...(truncated && judgment.verdict === "OK"
+          ? { verdict: "UNSURE", risk: "high", reason: "Review summary was truncated." } as const
+          : judgment),
+        model_used: model, latency_ms: Math.round(performance.now() - start)
       });
     } catch {
       // Try the next explicitly configured provider/model without exposing upstream errors.

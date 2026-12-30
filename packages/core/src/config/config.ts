@@ -260,7 +260,7 @@ export async function loadAppConfig(): Promise<AppConfig> {
     const configFileApiKeys = normalizeApiKeys(picked.APIKEYS, picked.APIKEY).filter((apiKey) => !isDefaultSeedApiKey(apiKey));
     const persistedApiKeys = (await loadPersistedApiKeys()).filter((apiKey) => !isDefaultSeedApiKey(apiKey));
     const loadedApiKeys = uniqueApiKeyConfigs([...persistedApiKeys, ...configFileApiKeys]);
-    const apiKeys = ensureGatewayApiKeys(loadedApiKeys);
+    const apiKeys = ensureGatewayApiKeys(loadedApiKeys, guardrailClientKeyId(picked));
     const pluginMigration = migrateKnownGatewayPluginConfigs(picked.plugins ?? DEFAULT_CONFIG.plugins);
     const config: AppConfig = withSingleEnabledGlobalProfiles({
       ...DEFAULT_CONFIG,
@@ -342,7 +342,7 @@ export async function loadAppConfig(): Promise<AppConfig> {
         mcpServers: picked.toolHub?.mcpServers ?? DEFAULT_CONFIG.toolHub.mcpServers
       }
     });
-    const shouldPersistApiKeys = loadedApiKeys.length === 0 || hasConfigFileApiKeys(rawValue) || configFileApiKeys.length > 0;
+    const shouldPersistApiKeys = apiKeys !== loadedApiKeys || hasConfigFileApiKeys(rawValue) || configFileApiKeys.length > 0;
     const shouldRepairProviderCapabilities = hasUnsupportedNvidiaCapabilities(value.Providers);
     const shouldRepairKnownPlugins = pluginMigration.changed;
     if (loadedRawConfig.source !== "sqlite" || shouldPersistApiKeys || shouldRepairProviderCapabilities || shouldRepairKnownPlugins) {
@@ -691,9 +691,10 @@ function providerCredentialApiKey(credential: ProviderCredentialConfig): string 
 }
 
 export async function saveApiKeysConfig(apiKeys: ApiKeyConfig[]): Promise<AppConfig> {
-  const normalized = ensureGatewayApiKeys(normalizeApiKeys(apiKeys, undefined).filter((apiKey) => !isDefaultSeedApiKey(apiKey)));
+  const normalized = normalizeApiKeys(apiKeys, undefined).filter((apiKey) => !isDefaultSeedApiKey(apiKey));
   return enqueueAppConfigWrite(async () => {
-    await replacePersistedApiKeys(normalized);
+    const { value } = await loadRawAppConfig();
+    await replacePersistedApiKeys(ensureGatewayApiKeys(normalized, guardrailClientKeyId(value)));
     return loadAppConfig();
   });
 }
@@ -4170,8 +4171,13 @@ function normalizeApiKeys(value: ApiKeyConfig[] | undefined, legacyKey: string |
   return uniqueApiKeyConfigs([...(value ?? []), ...(legacyKey ? [createApiKeyConfig(legacyKey, value?.length ?? 0)] : [])]);
 }
 
-function ensureGatewayApiKeys(apiKeys: ApiKeyConfig[]): ApiKeyConfig[] {
-  return apiKeys.length ? apiKeys : [createGeneratedGatewayApiKey()];
+function ensureGatewayApiKeys(apiKeys: ApiKeyConfig[], dedicatedId?: string): ApiKeyConfig[] {
+  if (apiKeys[0] && apiKeys[0].id !== dedicatedId) return apiKeys;
+  const index = apiKeys.findIndex((key) => key.id !== dedicatedId && !key.id.startsWith("profile:"));
+  if (index > 0) return [apiKeys[index], ...apiKeys.slice(0, index), ...apiKeys.slice(index + 1)];
+  const generated = createGeneratedGatewayApiKey();
+  if (generated.id === dedicatedId) generated.id += "-primary";
+  return [generated, ...apiKeys];
 }
 
 function createGeneratedGatewayApiKey(): ApiKeyConfig {

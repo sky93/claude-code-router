@@ -6,7 +6,6 @@ import { shouldRecordRequestLogs } from "@ccr/core/observability/raw-trace-sync"
 import { recordGatewayRequestLog } from "@ccr/core/observability/request-log-store";
 import { recordProviderCredentialOutcome } from "@ccr/core/providers/credential-pool";
 import { modelRegistryForConfig, parseProviderModelSelector } from "@ccr/core/routing/model-registry";
-import { sanitizeHeaderValue } from "@ccr/core/providers/runtime-topology";
 
 export async function dispatchGuardrailReview(input: Parameters<GuardrailDispatch>[0] & {
   coreAuthToken: string; coreEndpoint: string; singleRuntime?: boolean;
@@ -30,7 +29,7 @@ export async function dispatchGuardrailReview(input: Parameters<GuardrailDispatc
         "anthropic-version": "2023-06-01",
         "content-type": "application/json",
         ...(input.singleRuntime ? { authorization: `Bearer ${input.coreAuthToken}` } : {}),
-        [ccrRoutedModelHeader]: sanitizeHeaderValue(selector),
+        [ccrRoutedModelHeader]: encodeURIComponent(selector),
         [guardrailMarkerHeader]: "1",
         "x-client-request-id": requestId
       },

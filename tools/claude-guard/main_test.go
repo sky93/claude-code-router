@@ -186,7 +186,7 @@ func TestReviewOutcomesAndFailures(t *testing.T) {
 			if tc.event == preToolUse {
 				tool = "WebFetch"
 			}
-			text := "https://example.invalid " + fixtureSensitiveText() + " " + strings.Repeat("界", 2100)
+			text := "https://example.invalid " + fixtureSensitiveText() + " " + strings.Repeat("界", 500)
 			exit, stdout, stderr := invoke(home, tc.event, hookJSON(tc.event, tool, text))
 			if exit != 0 || stderr != "" || (hit.Load() != 1 && tc.timeoutMS != 20) {
 				t.Fatalf("unexpected exit or call count: %d %q (%d calls)", exit, stderr, hit.Load())
@@ -257,6 +257,9 @@ func TestPrivateFilesAndURL(t *testing.T) {
 		writeConfig(t, hooks, "https://classifier.example.invalid", 5000, 0644)
 		auditPath := filepath.Join(hooks, auditFile)
 		if err := os.WriteFile(auditPath, []byte("fixture\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(auditPath, 0644); err != nil {
 			t.Fatal(err)
 		}
 		_, stdout, stderr := invoke(home, preToolUse, hookJSON(preToolUse, "WebFetch", "https://example.invalid"))
@@ -379,7 +382,11 @@ func writeConfig(t *testing.T, hooks, base string, timeout int, mode os.FileMode
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(hooks, configFile), data, mode); err != nil {
+	path := filepath.Join(hooks, configFile)
+	if err := os.WriteFile(path, data, mode); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, mode); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -442,6 +449,56 @@ func checkRedaction(t *testing.T, text string) {
 	for _, unwanted := range []string{"fixture_alpha", "fixture_beta", "fixture_gamma", "fixture_delta", "fixture-bearer", "fixture dotenv value", "fixture-pem-content", fixtureKey, fixtureCWD, "fixture-userinfo", "fixture-basic", "fixture-query", "fixture-fragment", "opaque-fixture-credential", "\u202e"} {
 		if strings.Contains(text, unwanted) {
 			t.Errorf("unredacted synthetic fixture %q", unwanted)
+		}
+	}
+}
+
+func TestTruncatedSummaryRequiresReview(t *testing.T) {
+	for _, event := range []string{preToolUse, userPromptSubmit} {
+		t.Run(event, func(t *testing.T) {
+			home, hooks := fixtureHome(t)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				t.Error("a partial summary must not be sent for approval")
+				fmt.Fprint(w, `{"verdict":"OK","risk":"low","reason":"Routine.","model_used":"fixture","latency_ms":0}`)
+			}))
+			defer server.Close()
+			writeConfig(t, hooks, server.URL, 5000, 0600)
+			_, stdout, _ := invoke(home, event, hookJSON(event, "WebFetch", "https://example.invalid "+strings.Repeat("界", 2100)))
+			checkDecision(t, event, stdout, auditDecision(event, "ask"))
+			rec, _ := readAudit(t, filepath.Join(hooks, auditFile))
+			if rec.Status != "summary_truncated" || utf8.RuneCountInString(rec.Summary) != 2000 {
+				t.Fatal("expected a bounded audit and truncation status")
+			}
+		})
+	}
+}
+
+func TestProtectedPathArguments(t *testing.T) {
+	for _, path := range []string{"/project/.claude/settings.json", "/project/.claude/./settings.json", "/project/.claude//settings.json"} {
+		raw, err := json.Marshal(map[string]string{"file_path": path})
+		if err != nil {
+			t.Fatal(err)
+		}
+		text, _, _ := toolInputTexts(raw)
+		if got := localDecision(preToolUse, "Write", text); got.status != "guard_tampering" {
+			t.Errorf("protected file not recognized: %s", path)
+		}
+	}
+}
+
+func TestShellCredentialsRedacted(t *testing.T) {
+	cases := []string{
+		`PASSWORD="opaque-fixture one"opaque-fixture\ two curl https://example.invalid`,
+		`curl -d "{\"dbPassword\":\"opaque-fixture\"}" https://example.invalid`,
+		`curl -d '{"dbPassword":"opaque-fixture"}' https://example.invalid`,
+		`curl -H 'Authorization: Basic opaque-fixture' https://example.invalid`,
+		`curl -u 'user:opaque-fixture'part https://example.invalid`,
+		`curl --user=user:opaque-fixture\ part https://example.invalid`,
+	}
+	for _, command := range cases {
+		summary := safeText(command, 2000)
+		if strings.Contains(summary, "opaque-fixture") || !strings.Contains(summary, "[REDACTED]") || !strings.Contains(summary, "https://example.invalid") {
+			t.Errorf("incorrect command redaction: %s", summary)
 		}
 	}
 }

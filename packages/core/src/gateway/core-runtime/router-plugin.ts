@@ -571,7 +571,7 @@ export async function createGatewayPlugin(input: GatewayPluginFactoryInput = {})
     routeResolvers: [{
       key: ccrRouterRouteResolverKey,
       resolve: (requestInput: GatewayRequestTransformInput): GatewayRouteResolution | undefined =>
-        resolveCcrGatewayRoute(config, requestInput)
+        resolveCcrGatewayRoute(config, requestInput, coreAuthToken)
     }]
   };
 }
@@ -1138,7 +1138,8 @@ function profileModelNotAllowedError(model: string): Record<string, unknown> {
 
 function resolveCcrGatewayRoute(
   config: AppConfig,
-  requestInput: GatewayRequestTransformInput
+  requestInput: GatewayRequestTransformInput,
+  coreAuthToken: string | undefined
 ): GatewayRouteResolution | undefined {
   const method = requestInput.route?.method ?? requestInput.request?.method ?? "GET";
   const url = requestInput.route?.url ?? requestInput.request?.url ?? "/";
@@ -1148,10 +1149,12 @@ function resolveCcrGatewayRoute(
     return undefined;
   }
 
-  const routedModel = normalizeRouteSelector(
-    readHeader(requestInput.request?.headers, ccrRoutedModelHeader) ??
-      requestedModelFromBody(requestInput.requestBody, path, requestInput.model)
-  );
+  const headers = requestInput.request?.headers;
+  const header = readHeader(headers, ccrRoutedModelHeader);
+  const internalReview = readHeader(headers, guardrailMarkerHeader) === "1" && isCoreGatewayRequest(headers, coreAuthToken);
+  // Reviews carry an exact, URI-encoded selector because routed model headers must be ASCII.
+  const routedModel = normalizeRouteSelector(internalReview && header ? decodeURIComponent(header) :
+    header ?? requestedModelFromBody(requestInput.requestBody, path, requestInput.model));
   if (!routedModel) {
     return undefined;
   }

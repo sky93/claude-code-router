@@ -3,10 +3,12 @@ package main
 import (
 	"encoding/json"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 var (
@@ -28,7 +30,8 @@ var (
 	privateBlock     = regexp.MustCompile(`(?s)-----BEGIN [^-\r\n]{1,100}-----.*?(?:-----END [^-\r\n]{1,100}-----|$)`)
 	knownToken       = regexp.MustCompile(`(?i)\b(?:sk-ant-[A-Za-z0-9_\-]*|sk-[A-Za-z0-9_\-]+|AIza[A-Za-z0-9_\-]+|ghp_[A-Za-z0-9_\-]+)`)
 	bearerToken      = regexp.MustCompile(`(?i)\b(?:Bearer[\p{Cc}\p{Z}]+)+[^\p{Cc}\p{Z}"'<>;,]+`)
-	envAssignment    = regexp.MustCompile(`\b([A-Za-z_][A-Za-z0-9_]*[\t ]*=[\t ]*)(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s;|&<>]+)`)
+	basicAuth        = regexp.MustCompile(`(?i)(\bAuthorization["']?[\p{Cc}\p{Z}]*[:=][\p{Cc}\p{Z}]*["']?Basic[\p{Cc}\p{Z}]+)[^\p{Cc}\p{Z}"'<>;,}]+`)
+	envAssignment    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 	redactableURL    = regexp.MustCompile(`(?i)\b(?:https?://|ftp://|www\.)[^\s"'<>]+`)
 	secretField      = regexp.MustCompile(`(?:apikey|authconfig|authorization|cookie|credentials?|dockercfg|passwd|password|privatekey|secret(?:key)?|token)$`)
 	quotedJSONPair   = regexp.MustCompile(`("(?:\\.|[^"\\\r\n])*")[\t\r\n ]*:[\t\r\n ]*("(?:\\.|[^"\\\r\n])*")`)
@@ -107,6 +110,11 @@ func toolInputTexts(raw json.RawMessage) (text, summary string, hasSecretField b
 					sanitized.WriteString("[REDACTED]\n")
 					hasSecretField = true
 				}
+				if value, ok := v[key].(string); ok && (key == "path" || strings.HasSuffix(key, "_path")) && value != "" {
+					// Normalize for policy only. Keep the original argument in the review summary.
+					input.WriteString(filepath.Clean(value))
+					input.WriteByte('\n')
+				}
 				walk(v[key], redact || redactValue)
 			}
 		case []any:
@@ -169,7 +177,93 @@ func scrubURL(s string) string {
 	return s + " [REDACTED]"
 }
 
+// Read shell words without evaluating expansions. Keep source offsets so masking
+// a value does not change the rest of the command.
+func scrubShellWords(s string) string {
+	var output strings.Builder
+	copied := 0
+	curl, userValue := false, false
+	separator := func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r) || strings.ContainsRune(";|&<>()", r)
+	}
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if separator(r) {
+			if strings.ContainsRune("\r\n;|&<>()", r) {
+				curl, userValue = false, false
+			}
+			i += size
+			continue
+		}
+		start := i
+		var quote rune
+		var decoded strings.Builder
+		for i < len(s) {
+			r, size = utf8.DecodeRuneInString(s[i:])
+			if quote == 0 && separator(r) {
+				break
+			}
+			i += size
+			switch {
+			case r == '\\' && quote != '\'' && i < len(s):
+				next, width := utf8.DecodeRuneInString(s[i:])
+				if quote == 0 || strings.ContainsRune("\\\"$`\n", next) {
+					i += width
+					if next != '\n' {
+						decoded.WriteRune(next)
+					}
+				} else {
+					decoded.WriteRune(r)
+				}
+			case quote != 0 && r == quote:
+				quote = 0
+			case quote == 0 && (r == '\'' || r == '"'):
+				quote = r
+			default:
+				decoded.WriteRune(r)
+			}
+		}
+		word, argument := s[start:i], decoded.String()
+		var replacement string
+		switch {
+		case userValue:
+			replacement = "[REDACTED]"
+		case curl && strings.HasPrefix(argument, "--user="):
+			replacement = "--user=[REDACTED]"
+		case curl && strings.HasPrefix(argument, "-u") && len(argument) > 2:
+			replacement = "-u[REDACTED]"
+		default:
+			if name := envAssignment.FindString(argument); name != "" {
+				replacement = name + "[REDACTED]"
+			} else if strings.Contains(word, `\"`) {
+				scrubbed := quotedJSONPair.ReplaceAllStringFunc(argument, scrubQuotedJSONPair)
+				if scrubbed != argument {
+					encoded, _ := json.Marshal(scrubbed)
+					replacement = string(encoded)
+				}
+			}
+		}
+		userValue = curl && !userValue && (argument == "-u" || argument == "--user")
+		if argument == "curl" || strings.HasSuffix(argument, "/curl") {
+			curl = true
+		}
+		if replacement != "" {
+			output.WriteString(s[copied:start])
+			output.WriteString(replacement)
+			copied = i
+		}
+	}
+	output.WriteString(s[copied:])
+	return output.String()
+}
+
 func safeText(s string, maxRunes int, literals ...string) string {
+	text, _ := safeTextWithLimit(s, maxRunes, literals...)
+	return text
+}
+
+func safeTextWithLimit(s string, maxRunes int, literals ...string) (string, bool) {
+
 	s = stripFormat(s)
 	for _, value := range literals {
 		if value != "" {
@@ -177,26 +271,24 @@ func safeText(s string, maxRunes int, literals ...string) string {
 		}
 	}
 	s = privateBlock.ReplaceAllString(s, "[REDACTED]")
-	s = quotedJSONPair.ReplaceAllStringFunc(s, scrubQuotedJSONPair)
 	s = bearerToken.ReplaceAllString(s, "Bearer [REDACTED]")
+	s = basicAuth.ReplaceAllString(s, "${1}[REDACTED]")
 	s = knownToken.ReplaceAllString(s, "[REDACTED]")
 	s = redactableURL.ReplaceAllStringFunc(s, scrubURL)
-	s = envAssignment.ReplaceAllString(s, "${1}[REDACTED]")
+	s = scrubShellWords(s)
+	s = quotedJSONPair.ReplaceAllStringFunc(s, scrubQuotedJSONPair)
 	var output strings.Builder
 	count := 0
 	space := false
 	for _, r := range s {
-		if count == maxRunes {
-			break
-		}
 		if unicode.IsControl(r) || unicode.IsSpace(r) {
 			space = count > 0
 			continue
 		}
+		if count == maxRunes || (space && count+1 == maxRunes) {
+			return output.String(), true
+		}
 		if space {
-			if count+1 == maxRunes {
-				break
-			}
 			output.WriteByte(' ')
 			count++
 			space = false
@@ -204,5 +296,5 @@ func safeText(s string, maxRunes int, literals ...string) string {
 		output.WriteRune(r)
 		count++
 	}
-	return output.String()
+	return output.String(), false
 }

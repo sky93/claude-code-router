@@ -111,13 +111,18 @@ func run(args []string, in io.Reader, out, stderr io.Writer, home string) int {
 		redactions = append(redactions, home)
 	}
 	tool := safeText(input.ToolName, 100, redactions...)
-	summary := safeText(safeInput, 2000, redactions...)
+	summary, truncated := safeTextWithLimit(safeInput, 2000, redactions...)
 	if local.tier == 1 {
 		audit(auditRecord{Event: event, Tier: 1, Decision: auditDecision(event, "deny"), Status: local.status, ToolName: tool, Summary: summary})
 		return emit(out, event, "deny", "[Guardrail] "+local.reason)
 	}
 
 	rec := auditRecord{Event: event, Tier: 3, Decision: auditDecision(event, "ask"), ToolName: tool, Summary: summary}
+	if truncated {
+		rec.Status = "summary_truncated"
+		audit(rec)
+		return cautious("Review summary was truncated; review before proceeding.")
+	}
 	if cfgErr != nil {
 		rec.Status = "config_unavailable"
 		audit(rec)
