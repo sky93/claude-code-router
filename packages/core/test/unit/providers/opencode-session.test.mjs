@@ -159,6 +159,17 @@ test("OpenCode Go session injection is scoped to the official Go endpoint", () =
   assert.equal(clientSession.headers["x-opencode-session"], "client-session");
 });
 
+test("invalid OpenCode session headers fall back without breaking inference", () => {
+  const [hook] = createGatewayPlugin().providerHooks;
+  for (const bad of ["synthetic\nline", "会话", "a".repeat(201)]) {
+    const result = hook.transformRequest({
+      request: { id: "fixture", headers: { "x-opencode-session": bad, "x-claude-code-session-id": bad } },
+      upstreamRequest: { body: {}, headers: { "x-opencode-session": bad }, url: "https://opencode.ai/zen/go/v1/chat/completions" }
+    });
+    assert.match(result.value.headers["x-opencode-session"], /^ses_[a-f0-9]{32}$/);
+  }
+});
+
 for (const [type, baseurl, path, name = "custom"] of [
   ["openai_responses", "https://opencode.ai/inference/go/openai/v1", "/responses"],
   ["openai_chat_completions", "https://opencode.ai/inference/go/openai/v1", "/chat/completions"],

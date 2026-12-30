@@ -101,9 +101,9 @@ const transportHeaderNames = new Set([
 
 function openCodeSessionId(input: ProviderPluginRequestInput, configured: string | undefined): string {
   const headers = input.request?.headers;
-  const explicit = readHeaderValue(headers, "x-opencode-session")
-    || configured?.trim()
-    || resolveResponsesSessionKey(headers, undefined);
+  const explicit = validOpenCodeSession(readHeaderValue(headers, "x-opencode-session"))
+    ?? validOpenCodeSession(configured)
+    ?? validOpenCodeSession(resolveResponsesSessionKey(headers, undefined));
   if (explicit) return explicit;
 
   // Hash body metadata instead of exposing arbitrary client data as an HTTP header.
@@ -113,6 +113,13 @@ function openCodeSessionId(input: ProviderPluginRequestInput, configured: string
     ? createHash("sha256").update(key).digest("hex").slice(0, 32)
     : randomBytes(16).toString("hex");
   return `ses_${suffix}`;
+}
+
+function validOpenCodeSession(value: string | undefined): string | undefined {
+  const session = value?.trim();
+  // Preserve the previous outbound header safety checks, even for values
+  // synthesized by adapters rather than received through HTTP.
+  return session && session.length <= 200 && /^[\x20-\x7e\x80-\xff]+$/.test(session) ? session : undefined;
 }
 
 function isOfficialOpenCodeGoUrl(value: string | undefined): boolean {
