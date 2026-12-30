@@ -1,4 +1,3 @@
-import "../scripts/generate-models-json.mjs";
 import {
   buildBrowserRenderer,
   buildCoreServer,
@@ -16,6 +15,9 @@ import {
 } from "./esbuild.config.mjs";
 
 const mode = process.argv.includes("--dev") ? "development" : "production";
+if (!process.argv.includes("--use-checked-in-catalog")) {
+  await import("../scripts/generate-models-json.mjs");
+}
 
 cleanDist();
 copyModelCatalog();

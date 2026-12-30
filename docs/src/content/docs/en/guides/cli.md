@@ -107,6 +107,12 @@ ccr serve [--host <host>] [--port <port>] [--open|--no-open] [--gateway|--no-gat
 
 `ccr stop` only manages background services. A foreground `serve` should be stopped from its terminal or by an external process manager.
 
+### Isolated web preview from a source checkout
+
+After installing the repository's dependencies, run `npm run dev:web:isolated`. It builds the web management UI and core server without Docker or Electron and uses the checked-in model catalog without refreshing it. It opens a foreground, loopback-only server on port 3469 (or the next available port), without starting the inference gateway. Open the URL printed in the terminal; it contains a temporary management token and should not be shared.
+
+Each run uses a fresh temporary home and app data; settings do not affect your regular installation and are deleted when the preview exits normally. Use test data only. To rebuild after source edits, stop the preview and run the command again.
+
 ## Background service reuse rules
 
 `start` and `ui` write the process ID, URL, and a private service token into `service.json`. On the next invocation, CCR first verifies the process and RPC identity:
