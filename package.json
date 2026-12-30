@@ -34,6 +34,7 @@
     "dev:ui": "node build/dev.mjs ui",
     "dev:cli": "node build/dev.mjs cli",
     "dev:electron": "node build/dev.mjs electron",
+    "dev:web:isolated": "node scripts/dev-web-isolated.mjs",
     "build": "node build/build.mjs && electron-builder",
     "build:assets": "node build/build.mjs",
     "build:docker": "node build/docker-build.mjs",
