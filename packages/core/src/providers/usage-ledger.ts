@@ -1,3 +1,5 @@
+import { fetchWithSystemProxy } from "@ccr/core/proxy/system-proxy-fetch";
+
 const maxResponseBytes = 64 * 1024;
 
 // Resolve the token only in the gateway process and only for the pinned Worker.
@@ -18,7 +20,7 @@ export async function fetchUsageLedger(endpoint: string): Promise<unknown> {
     throw new Error("Usage ledger reader is not configured on the server.");
   }
   try {
-    const response = await fetch(url, {
+    const response = await fetchWithSystemProxy(url, {
       method: "GET",
       redirect: "error",
       signal: AbortSignal.timeout(20_000),
