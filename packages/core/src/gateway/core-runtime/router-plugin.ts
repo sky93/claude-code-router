@@ -571,7 +571,7 @@ export async function createGatewayPlugin(input: GatewayPluginFactoryInput = {})
     routeResolvers: [{
       key: ccrRouterRouteResolverKey,
       resolve: (requestInput: GatewayRequestTransformInput): GatewayRouteResolution | undefined =>
-        resolveCcrGatewayRoute(config, requestInput)
+        resolveCcrGatewayRoute(config, requestInput, coreAuthToken)
     }]
   };
 }
@@ -1138,7 +1138,8 @@ function profileModelNotAllowedError(model: string): Record<string, unknown> {
 
 function resolveCcrGatewayRoute(
   config: AppConfig,
-  requestInput: GatewayRequestTransformInput
+  requestInput: GatewayRequestTransformInput,
+  coreAuthToken: string | undefined
 ): GatewayRouteResolution | undefined {
   const method = requestInput.route?.method ?? requestInput.request?.method ?? "GET";
   const url = requestInput.route?.url ?? requestInput.request?.url ?? "/";
@@ -1150,7 +1151,7 @@ function resolveCcrGatewayRoute(
 
   const headers = requestInput.request?.headers;
   let pinnedModel = readHeader(headers, ccrRoutedModelHeader);
-  if (pinnedModel && readHeader(headers, guardrailMarkerHeader) === "1") {
+  if (pinnedModel && readHeader(headers, guardrailMarkerHeader) === "1" && isCoreGatewayRequest(headers, coreAuthToken)) {
     // Review requests encode the whole selector to preserve non-ASCII names.
     try { pinnedModel = decodeURIComponent(pinnedModel); } catch { return undefined; }
   }

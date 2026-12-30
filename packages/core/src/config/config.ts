@@ -4176,7 +4176,7 @@ function normalizeApiKeys(value: ApiKeyConfig[] | undefined, legacyKey: string |
 }
 
 function ensureGatewayApiKeys(apiKeys: ApiKeyConfig[], guardrailKeyId?: string): ApiKeyConfig[] {
-  const primaryIndex = apiKeys.findIndex((key) => key.id !== guardrailKeyId);
+  const primaryIndex = apiKeys.findIndex((key) => key.id !== guardrailKeyId && (!guardrailKeyId || !key.id.startsWith("profile:")));
   if (primaryIndex === 0) return apiKeys;
   if (primaryIndex > 0) return [apiKeys[primaryIndex], ...apiKeys.slice(0, primaryIndex), ...apiKeys.slice(primaryIndex + 1)];
   const id = guardrailKeyId === GENERATED_GATEWAY_API_KEY_ID ? `${GENERATED_GATEWAY_API_KEY_ID}-primary` : GENERATED_GATEWAY_API_KEY_ID;
