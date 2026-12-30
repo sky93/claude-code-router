@@ -899,6 +899,26 @@ test("Eden Fable leaves an existing Anthropic route intact", (t) => {
   assert.equal(resolveClaudeAppGatewayRouteModel("anthropic/claude-fable-5-1", config), "anthropic/claude-fable-5-1");
 });
 
+test("Eden Fable leaves a configured Anthropic provider ID intact", (t) => {
+  const previous = process.env.CCR_CLAUDE_DESKTOP_PROVIDER;
+  t.after(() => {
+    if (previous === undefined) delete process.env.CCR_CLAUDE_DESKTOP_PROVIDER;
+    else process.env.CCR_CLAUDE_DESKTOP_PROVIDER = previous;
+  });
+  const model = "anthropic/claude-fable-5-2";
+  const config = createConfig({ providers: [
+    { name: "Eden-AI", models: ["claude-fable-5-2"] },
+    { name: "Official", id: "anthropic", models: ["claude-fable-5-2"] }
+  ] });
+  for (const preferred of [undefined, "Eden-AI"]) {
+    if (preferred === undefined) delete process.env.CCR_CLAUDE_DESKTOP_PROVIDER;
+    else process.env.CCR_CLAUDE_DESKTOP_PROVIDER = preferred;
+    assert.equal(prepareClaudeAppDiscoveredModelRequest(
+      config, "POST", "/v1/messages", Buffer.from(JSON.stringify({ model }))
+    ), undefined);
+  }
+});
+
 test("Desktop variants preserve providers and explicit levels and keep the default request untouched", t => {
   const prev = process.env.CCR_DESKTOP_EFFORT_VARIANTS;
   process.env.CCR_DESKTOP_EFFORT_VARIANTS = "1";

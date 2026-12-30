@@ -67,7 +67,7 @@ const effortLabels = {
 };
 
 export function isClaudeAppEffortVariant(model: string | undefined): boolean {
-  return /^anthropic\/claude-ccr-e-/i.test(model ?? "");
+  return /^anthropic\/claude-ccr-e-/i.test(normalizeRouteSelector(model) ?? "");
 }
 
 function desktopEfforts(config: AppConfig, target: string): string[] {
@@ -155,27 +155,11 @@ export function prepareClaudeAppDiscoveredModelRequest(
     return undefined;
   }
 
-  const variant = /^anthropic\/claude-ccr-e-([a-z]+)(-c200)?-h(?=[0-9a-f]+(?:\[1m\])?$)/i.exec(normalizedModel);
-  if (!variant && isClaudeAppEffortVariant(normalizedModel)) return undefined;
-  const routedModel = resolveClaudeAppGatewayRouteModel(
-    variant ? normalizedModel.replace(variant[0], "anthropic/claude-ccr-h") : normalizedModel,
-    config,
-    {
-      ...claudeAppGatewayModelRouteOptions,
-      defaultTargetModel: options.profile?.model
-    }
-  );
-  if (!routedModel || routedModel.toLowerCase() === normalizedModel.toLowerCase()) {
+  const resolved = resolveClaudeAppDiscoveredModel(config, normalizedModel, options.profile);
+  if (!resolved || (resolved.variant && !isModelAllowedForProfile(config, options.profile, resolved.routedModel))) {
     return undefined;
   }
-  const choice = variant?.[1].toLowerCase();
-  if (variant && (choice === "auto" || variant[2])) {
-    if (process.env.CCR_DESKTOP_EFFORT_VARIANTS !== "1" || !claudeDesktopName(routedModel) ||
-        !isModelAllowedForProfile(config, options.profile, routedModel)) return undefined;
-  }
-  const effort = choice === "auto" ? undefined : choice;
-  if (effort && (!isModelAllowedForProfile(config, options.profile, routedModel) ||
-      !desktopEfforts(config, routedModel).includes(effort))) return undefined;
+  const { effort, routedModel, variant } = resolved;
   const output = isRecord(parsedBody.output_config) ? parsedBody.output_config : {};
   return {
     ...(variant ? { variant: true } : {}),
@@ -184,6 +168,37 @@ export function prepareClaudeAppDiscoveredModelRequest(
     diagnostic: `${model}->${routedModel}`,
     routedModel
   };
+}
+
+
+export function resolveClaudeAppEffortVariant(config: AppConfig, model: string, profile?: ProfileConfig): string | undefined {
+  const normalized = normalizeRouteSelector(model);
+  return normalized && isClaudeAppEffortVariant(normalized)
+    ? resolveClaudeAppDiscoveredModel(config, normalized, profile)?.routedModel
+    : undefined;
+}
+
+function resolveClaudeAppDiscoveredModel(config: AppConfig, normalizedModel: string, profile?: ProfileConfig) {
+  const variant = /^anthropic\/claude-ccr-e-([a-z]+)(-c200)?-h(?=[0-9a-f]+(?:\[1m\])?$)/i.exec(normalizedModel);
+  if (!variant && isClaudeAppEffortVariant(normalizedModel)) return undefined;
+  const routedModel = resolveClaudeAppGatewayRouteModel(
+    variant ? normalizedModel.replace(variant[0], "anthropic/claude-ccr-h") : normalizedModel,
+    config,
+    {
+      ...claudeAppGatewayModelRouteOptions,
+      defaultTargetModel: profile?.model
+    }
+  );
+  if (!routedModel || routedModel.toLowerCase() === normalizedModel.toLowerCase()) {
+    return undefined;
+  }
+  const choice = variant?.[1].toLowerCase();
+  if (variant && (choice === "auto" || variant[2])) {
+    if (process.env.CCR_DESKTOP_EFFORT_VARIANTS !== "1" || !claudeDesktopName(routedModel)) return undefined;
+  }
+  const effort = choice === "auto" ? undefined : choice;
+  if (effort && !desktopEfforts(config, routedModel).includes(effort)) return undefined;
+  return { effort, routedModel, variant: Boolean(variant) };
 }
 
 

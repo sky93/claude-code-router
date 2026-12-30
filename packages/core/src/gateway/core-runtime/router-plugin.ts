@@ -57,6 +57,7 @@ import { gatewayRuntimeConfigControlPath, gatewayRuntimeConfigRevision } from "@
 import {
   prepareClaudeAppDiscoveredModelRequest,
   isClaudeAppEffortVariant,
+  resolveClaudeAppEffortVariant,
   createClaudeCliBootstrapResponse,
   createGatewayModelsResponse,
   resolveGatewayPublicModelId
@@ -89,6 +90,7 @@ import { RouteScriptRuntime } from "@ccr/core/routing/route-script-runtime";
 import { modelRegistryForConfig, normalizeRouteSelector, parseProviderModelSelector, providerRuntimeId } from "@ccr/core/routing/model-registry";
 import {
   activeProviderCredentials,
+  parseProviderCredentialInternalName,
   normalizedProviderCapabilities,
   normalizeProviderProtocol,
   providerCapabilityForClientProtocol,
@@ -374,8 +376,15 @@ export async function createGatewayPlugin(input: GatewayPluginFactoryInput = {})
         const apiKey = await resolveApiKey(config, request.headers);
         const requestedModel = requestLogRequestedModel(httpRequestBodyBuffer(body), requestPath(request.url ?? "/v1/messages/count_tokens"));
         const profile = profileForApiKey(config, apiKey);
-        if (requestedModel && !isModelAllowedForProfile(config, profile, requestedModel)) {
-          return reply.code(403).send(profileModelNotAllowedError(requestedModel));
+        let modelForAuthorization = requestedModel;
+        if (requestedModel && isClaudeAppEffortVariant(requestedModel)) {
+          modelForAuthorization = resolveClaudeAppEffortVariant(config, requestedModel, profile);
+          if (!modelForAuthorization) {
+            return reply.code(400).send({ error: { message: "Unavailable model effort variant" } });
+          }
+        }
+        if (modelForAuthorization && !isModelAllowedForProfile(config, profile, modelForAuthorization)) {
+          return reply.code(403).send(profileModelNotAllowedError(requestedModel ?? modelForAuthorization));
         }
         return router.countTokens(body);
       }
@@ -1197,7 +1206,7 @@ function resolveCcrGatewayRoute(
     ? (openAI ? "openai_responses" : "openai_chat_completions") : protocol;
   const preferred = coreGatewayProviderProtocol(resolved.provider, preferredProtocol) ? preferredProtocol : protocol;
   const targetProtocol = coreGatewayProviderProtocol(resolved.provider, preferred);
-  const targetProviderName = coreGatewayProviderSelectorName(
+  let targetProviderName = coreGatewayProviderSelectorName(
     resolved.provider,
     preferred,
     parsedSelector?.provider,
@@ -1211,6 +1220,24 @@ function resolveCcrGatewayRoute(
   const credentialNames = credentials.map((credential) =>
     providerCredentialInternalName(resolved.provider, targetProtocol, credential));
   const explicitCredential = parsedSelector?.provider.toLowerCase().includes("::cred:");
+  // Rebind the host's ordered chain to the selected protocol, retaining the
+  // provider and credential identity of each eligible entry.
+  const hostChain = (readHeader(headers, "x-target-providers") ?? "").split(",")
+    .map((name) => parseProviderCredentialInternalName(name.trim()))
+    .filter((name) => name !== undefined);
+  let targetProviders: GatewayRouteResolution["targetProviders"];
+  if (hostChain.length > 0) {
+    const selectedNames = hostChain.map(({ providerId, credentialSlug }) =>
+      `${providerId}::${targetProtocol}::cred:${credentialSlug}`
+    ).filter((name) => credentialNames.includes(name));
+    if (selectedNames.length === 0) {
+      throw new Error("No host-selected credentials are available for the routed provider.");
+    }
+    targetProviderName = selectedNames[0];
+    targetProviders = selectedNames.map((providerName) => ({ providerName }));
+  } else if (!explicitCredential && credentialNames.length > 0) {
+    targetProviders = credentialNames.map((providerName) => ({ providerName }));
+  }
   // Qualify vendor model IDs once so the core parses the outer selector only.
   // A pool uses its protocol rather than one concrete key, allowing every
   // credential in the selected chain to resolve the same upstream model.
@@ -1224,13 +1251,6 @@ function resolveCcrGatewayRoute(
   const requestBody = protocol === "anthropic_messages" && targetProtocol !== "anthropic_messages"
     ? hoistAnthropicToolResultImages(qualifiedBody).value
     : qualifiedBody;
-  // The host has already applied cooldowns, limits and priority. Retain that
-  // ordered chain instead of narrowing the route back down to its first key.
-  const selectedNames = (readHeader(requestInput.request?.headers, "x-target-providers") ?? "")
-    .split(",").map((name) => name.trim()).filter((name) => credentialNames.includes(name));
-  const targetProviders = !explicitCredential && credentialNames.length > 0
-    ? (selectedNames.length > 0 ? selectedNames : credentialNames).map((providerName) => ({ providerName }))
-    : undefined;
 
   return {
     model: gatewayModel,

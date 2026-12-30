@@ -60,7 +60,9 @@ export function buildClaudeAppGatewayModelRoutes(
   const configuredTargetKeys = new Set(targetModels.map((model) =>
     stripClaudeAppGatewayOneMillionContextSuffix(model).toLowerCase()
   ));
-  const desktopIds = claudeDesktopIds(configuredTargetKeys);
+  const fableAlias = "anthropic/claude-fable-5-2";
+  const fableAliasConfigured = Boolean(modelRegistryForConfig(config).resolve(fableAlias));
+  const desktopIds = claudeDesktopIds(configuredTargetKeys, fableAliasConfigured ? fableAlias : undefined);
   const usedRouteIds = new Set<string>();
   const seenTargets = new Set<string>();
   return targetModels.flatMap((rawTargetModel, index) => {
@@ -80,8 +82,8 @@ export function buildClaudeAppGatewayModelRoutes(
     const legacyIds = uniqueStrings([
       claudeAppGatewayGeneratedRouteId(rawTargetModel),
       rawTargetModel === targetModel ? "" : claudeAppGatewayGeneratedRouteId(targetModel),
-      targetModel.toLowerCase() === "eden-ai/claude-fable-5-2" && !configuredTargetKeys.has("anthropic/claude-fable-5-2")
-        ? "anthropic/claude-fable-5-2" : "",
+      targetModel.toLowerCase() === "eden-ai/claude-fable-5-2" && !fableAliasConfigured
+        ? fableAlias : "",
       targetModel
     ]).filter((id) => id.toLowerCase() !== routeId.toLowerCase());
     return [{
@@ -275,7 +277,7 @@ export function claudeDesktopName(target: string): string | undefined {
 // Desktop only attaches the effort picker to an exact catalog ID. Reserve
 // one per version, independent of profile ordering. All other providers
 // keep their reversible IDs and existing sessions continue to decode.
-function claudeDesktopIds(targets: Set<string>): Map<string, string> {
+function claudeDesktopIds(targets: Set<string>, reservedAlias?: string): Map<string, string> {
   const preferred = process.env.CCR_CLAUDE_DESKTOP_PROVIDER?.trim().toLowerCase();
   const ids = new Map<string, string>();
   if (!preferred) return ids;
@@ -283,7 +285,7 @@ function claudeDesktopIds(targets: Set<string>): Map<string, string> {
   const rank = (target: string) => target.startsWith(preferred + "/") ? 0 : 1;
   for (const target of [...targets].sort().sort((a, b) => rank(a) - rank(b))) {
     const name = claudeDesktopName(target);
-    if (!name || claimed.has(name) || targets.has(name)) continue;
+    if (!name || name === reservedAlias || claimed.has(name) || targets.has(name)) continue;
     ids.set(target, name);
     claimed.add(name);
   }

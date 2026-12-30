@@ -331,11 +331,13 @@ test("Desktop effort uses the target wire protocol without leaking the internal 
     const headers = {"x-ccr-desktop-effort":"xhigh"};
     const out = hook.transformRequest({
       request: {headers}, targetProviderConfig: {type},
-      upstreamRequest: {headers, url:"https://example.org", body:{model:"gpt-6.3-astra",reasoning:{summary:"auto"},output_config:{effort:"low"}}}
+      upstreamRequest: {headers, url:"https://example.org", body: type === "openai_responses"
+        ? { model: "gpt-5-mini", reasoning: { summary: "auto", effort: "high" } }
+        : { model: "gpt-6.3-astra", output_config: { effort: "low" } }}
     }).value;
     assert.equal(out.headers["x-ccr-desktop-effort"], undefined);
     assert.equal(out.body.output_config, undefined);
-    if (type === "openai_responses") assert.deepEqual(out.body.reasoning,{summary:"auto",effort:"xhigh"});
+    if (type === "openai_responses") assert.deepEqual(out.body.reasoning, { summary: "auto", effort: "high" });
     else assert.equal(out.body.reasoning_effort,"xhigh");
   }
 });

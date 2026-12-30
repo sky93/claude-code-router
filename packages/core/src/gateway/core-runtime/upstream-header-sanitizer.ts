@@ -308,21 +308,15 @@ function withDesktopEffort(input: ProviderPluginRequestInput): unknown {
   const body = input.upstreamRequest.body;
   if (!effort || !/^(minimal|low|medium|high|xhigh|max|ultra)$/.test(effort) ||
       !body || typeof body !== "object" || Array.isArray(body) || Buffer.isBuffer(body)) return body;
+  // The Responses adapter already translates output_config.effort using
+  // the current target's supported levels, including on fallback attempts.
+  if (input.targetProviderConfig?.type !== "openai_chat_completions") return body;
   const next = { ...body } as Record<string, unknown>;
-  const type = input.targetProviderConfig?.type;
-  if (type === "openai_responses" || type === "openai_chat_completions") {
-    delete next.output_config;
-    delete next.thinking;
-    if (type === "openai_responses") {
-      delete next.reasoning_effort;
-      next.reasoning = { ...(next.reasoning as object), effort };
-    } else {
-      delete next.reasoning;
-      next.reasoning_effort = effort;
-    }
-    return next;
-  }
-  return body;
+  delete next.output_config;
+  delete next.thinking;
+  delete next.reasoning;
+  next.reasoning_effort = effort;
+  return next;
 }
 
 export function createGatewayPlugin() {

@@ -203,6 +203,24 @@ test("gateway HTTP model discovery and request access honor profile model allowl
       method: "POST"
     });
     assert.equal(typeof allowedClaudeAppCountTokens.input_tokens, "number");
+    const previousVariants = process.env.CCR_DESKTOP_EFFORT_VARIANTS;
+    process.env.CCR_DESKTOP_EFFORT_VARIANTS = "1";
+    t.after(() => {
+      if (previousVariants === undefined) delete process.env.CCR_DESKTOP_EFFORT_VARIANTS;
+      else process.env.CCR_DESKTOP_EFFORT_VARIANTS = previousVariants;
+    });
+    const countVariant = (model) => fetch(`${endpoint}/v1/messages/count_tokens`, {
+      body: JSON.stringify({ model, messages: [{ role: "user", content: "hello" }] }),
+      headers: { ...authHeaders("profile-alpha-key"), "content-type": "application/json" },
+      method: "POST"
+    });
+    const variant = name => `anthropic/claude-ccr-e-high-h${Buffer.from(`Provider/${name}`).toString("hex")}`;
+    const allowedVariant = await countVariant(variant("alpha"));
+    assert.equal(allowedVariant.status, 200);
+    assert.deepEqual(await allowedVariant.json(), allowedClaudeAppCountTokens);
+    assert.equal((await countVariant(variant("beta"))).status, 403);
+    assert.equal((await countVariant("anthropic/claude-ccr-e-high-hzzz")).status, 400);
+
   } finally {
     await closeServer(server);
   }
@@ -273,6 +291,9 @@ function createProfileAllowlistHttpTestConfig() {
     api_key: "test-provider-key",
     base_url: "http://127.0.0.1:1/v1",
     models: ["alpha", "beta", "gamma"],
+    modelMetadata: Object.fromEntries(["alpha", "beta"].map(model =>
+      [model, { supportedReasoningLevels: [{ effort: "high" }] }]
+    )),
     name: "Provider",
     type: "openai_responses"
   }];
