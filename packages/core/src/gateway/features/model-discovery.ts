@@ -4,9 +4,9 @@
 import type { IncomingHttpHeaders } from "node:http";
 import { BUILTIN_FUSION_VISION_TOOL_NAME, effectiveContextWindowPercentFor, isGatewayProviderEnabled } from "@ccr/core/contracts/app";
 import type { ApiKeyConfig, AppConfig, ProfileConfig, ProviderModelMetadata, VirtualModelProfileConfig } from "@ccr/core/contracts/app";
-import { buildClaudeAppGatewayModelRoutes, resolveClaudeAppGatewayRouteModel } from "@ccr/core/agents/claude-app/gateway-routes";
+import { claudeDesktopName, buildClaudeAppGatewayModelRoutes, resolveClaudeAppGatewayRouteModel } from "@ccr/core/agents/claude-app/gateway-routes";
 import { modelRegistryForConfig, normalizeRouteSelector, parseProviderModelSelector } from "@ccr/core/routing/model-registry";
-import { findModelCatalogEntry, findProviderModelCatalogEntry, modelCatalogMaxInputTokens, modelCatalogMaxOutputTokens, readCatalogCapability, type ModelCatalogEntry } from "@ccr/core/gateway/model-catalog";
+import { modelCatalogReasoningEffortConfig, findModelCatalogEntry, findProviderModelCatalogEntry, modelCatalogMaxInputTokens, modelCatalogMaxOutputTokens, readCatalogCapability, type ModelCatalogEntry } from "@ccr/core/gateway/model-catalog";
 import { isRecord, stringValue } from "@ccr/core/gateway/internal/value";
 import { fusionModelSelector } from "@ccr/core/mcp/fusion-config";
 import { readHeader } from "@ccr/core/gateway/http/io";
@@ -16,7 +16,7 @@ import { parseJsonObjectSafe, serializeJsonBodyWithModel } from "@ccr/core/gatew
 import { uniqueStrings } from "@ccr/core/gateway/internal/collections";
 import { contextArchiveConfigForApiKey, contextArchiveMcpEnabled } from "@ccr/core/gateway/context-archive";
 import { resolveUsageModelAttribution } from "@ccr/core/usage/model-attribution";
-import { filterModelIdsForProfile, profileForApiKey } from "@ccr/core/profiles/model-allowlist";
+import { filterModelIdsForProfile, isModelAllowedForProfile, profileForApiKey } from "@ccr/core/profiles/model-allowlist";
 import { getProviderCatalogModels } from "@ccr/core/providers/model-catalog";
 
 
@@ -61,13 +61,86 @@ export function prepareClaudeCodeDiscoveredModelRequest(
 }
 
 
+const effortLabels = {
+  minimal: "Minimal", low: "Low", medium: "Medium", high: "High",
+  xhigh: "Extra High", max: "Max", ultra: "Ultra"
+};
+
+export function isClaudeAppEffortVariant(model: string | undefined): boolean {
+  return /^anthropic\/claude-ccr-e-/i.test(model ?? "");
+}
+
+function desktopEfforts(config: AppConfig, target: string): string[] {
+  if (process.env.CCR_DESKTOP_EFFORT_VARIANTS !== "1") return [];
+  const resolved = modelRegistryForConfig(config).resolveProviderModel(target);
+  if (!resolved) return [];
+  const { provider, model } = resolved;
+  const { metadata, catalogEntry } = providerModelDiscoveryForSelector(config, target);
+  const leaf = model.split("/").pop()!.toLowerCase();
+  const levels = metadata?.supportedReasoningLevels?.map(level => level.effort.toLowerCase());
+  if (levels?.length === 0 || (!levels && metadata?.supportsReasoningSummaries === false)) return [];
+  const claude = claudeDesktopName(target);
+  if (claude && !levels) {
+    if (/^claude-(opus|sonnet|haiku|fable)-[5-9](?:-|$)/.test(claude) || /^claude-opus-4-[78]/.test(claude))
+      return ["low", "medium", "high", "xhigh", "max"];
+    if (/^claude-(opus|sonnet)-4-6/.test(claude)) return ["low", "medium", "high", "max"];
+  }
+  const caps = catalogEntry?.capabilities ?? {};
+  const known = modelCatalogReasoningEffortConfig(catalogEntry, provider.name).efforts;
+  const astra = /^gpt-6\.3-astra(?:-\d{4}-\d{2}-\d{2})?$/.test(leaf);
+  const candidates = levels ?? (astra ? ["low", "medium", "high", "xhigh"] :
+    known.length ? known : Object.keys(effortLabels).filter(e => caps[e + "ReasoningEffort"] === true));
+  return Object.keys(effortLabels).filter(e => candidates.includes(e) &&
+    (!astra || ["low", "medium", "high", "xhigh"].includes(e)));
+}
+
+function desktopRoutes(config: AppConfig, profile?: ProfileConfig, defaultTargetModel?: string) {
+  const routes = filterClaudeModelRoutes(config, profile, buildClaudeAppGatewayModelRoutes(config, {
+    ...claudeAppGatewayModelRouteOptions, defaultTargetModel
+  }));
+  if (process.env.CCR_DESKTOP_EFFORT_VARIANTS !== "1") return routes;
+  const variants: typeof routes = [];
+  const variantIds = new Set<string>();
+  for (const route of routes) {
+    const target = route.targetModel;
+    const claude = claudeDesktopName(target);
+    if (!claude && !route.id.startsWith("anthropic/claude-ccr-h")) continue;
+    const efforts = desktopEfforts(config, target);
+    const encoded = Buffer.from(target, "utf8").toString("hex");
+    const { metadata, catalogEntry } = providerModelDiscoveryForSelector(config, target);
+    const max = claudeGatewayModelContextWindow(catalogEntry, route.oneMillionContext, metadata);
+    const windows = claude && max >= 1_000_000 ? [200_000, 1_000_000] : [claude && max ? max : undefined];
+    const provider = target.split("/")[0];
+    const label = !claude || route.displayName.startsWith(provider + "/")
+      ? route.displayName : provider + "/" + route.displayName;
+    for (const limit of windows) {
+      for (const effort of claude ? ["auto", ...efforts] : efforts) {
+        const short = limit === 200_000 && max >= 1_000_000;
+        const level = effort === "auto" ? "Default" : effortLabels[effort as keyof typeof effortLabels];
+        const context = limit ? (limit === 1_000_000 ? "1M" : limit / 1000 + "K") : "";
+        const id = `anthropic/claude-ccr-e-${effort}${short ? "-c200" : ""}-h${encoded}`;
+        if (variantIds.has(id)) continue;
+        variantIds.add(id);
+        variants.push({
+          targetModel: target,
+          contextLimit: limit,
+          oneMillionContext: limit ? limit >= 1_000_000 : route.oneMillionContext,
+          id,
+          displayName: `${label}${context ? " · " + context : ""} · ${level}`
+        });
+      }
+    }
+  }
+  return [...routes, ...variants];
+}
+
 export function prepareClaudeAppDiscoveredModelRequest(
   config: AppConfig,
   method: string,
   path: string,
   body: Buffer | undefined,
   options: { profile?: ProfileConfig } = {}
-): { body: Buffer; diagnostic: string; routedModel: string } | undefined {
+): { body: Buffer; diagnostic: string; routedModel: string; effort?: string; variant?: boolean } | undefined {
   if (
     (method || "GET").toUpperCase() !== "POST" ||
     normalizeGatewayPathname(path) !== "/v1/messages"
@@ -82,8 +155,10 @@ export function prepareClaudeAppDiscoveredModelRequest(
     return undefined;
   }
 
+  const variant = /^anthropic\/claude-ccr-e-([a-z]+)(-c200)?-h(?=[0-9a-f]+(?:\[1m\])?$)/i.exec(normalizedModel);
+  if (!variant && isClaudeAppEffortVariant(normalizedModel)) return undefined;
   const routedModel = resolveClaudeAppGatewayRouteModel(
-    normalizedModel,
+    variant ? normalizedModel.replace(variant[0], "anthropic/claude-ccr-h") : normalizedModel,
     config,
     {
       ...claudeAppGatewayModelRouteOptions,
@@ -93,8 +168,19 @@ export function prepareClaudeAppDiscoveredModelRequest(
   if (!routedModel || routedModel.toLowerCase() === normalizedModel.toLowerCase()) {
     return undefined;
   }
+  const choice = variant?.[1].toLowerCase();
+  if (variant && (choice === "auto" || variant[2])) {
+    if (process.env.CCR_DESKTOP_EFFORT_VARIANTS !== "1" || !claudeDesktopName(routedModel) ||
+        !isModelAllowedForProfile(config, options.profile, routedModel)) return undefined;
+  }
+  const effort = choice === "auto" ? undefined : choice;
+  if (effort && (!isModelAllowedForProfile(config, options.profile, routedModel) ||
+      !desktopEfforts(config, routedModel).includes(effort))) return undefined;
+  const output = isRecord(parsedBody.output_config) ? parsedBody.output_config : {};
   return {
-    body: serializeJsonBodyWithModel(parsedBody, routedModel),
+    ...(variant ? { variant: true } : {}),
+    ...(effort ? { effort } : {}),
+    body: serializeJsonBodyWithModel(effort ? { ...parsedBody, output_config: { ...output, effort } } : parsedBody, routedModel),
     diagnostic: `${model}->${routedModel}`,
     routedModel
   };
@@ -167,8 +253,7 @@ type ClaudeCliAdditionalModelOption = {
 function createClaudeCliAdditionalModelOptions(config: AppConfig, profile?: ProfileConfig): ClaudeCliAdditionalModelOption[] {
   const options: ClaudeCliAdditionalModelOption[] = [];
   const seen = new Set<string>();
-  const routes = buildClaudeAppGatewayModelRoutes(config, claudeAppGatewayModelRouteOptions);
-  for (const route of filterClaudeModelRoutes(config, profile, routes)) {
+  for (const route of desktopRoutes(config, profile)) {
     const id = route.oneMillionContext ? claudeCodeOneMillionContextModelId(route.id) : route.id;
     const normalized = id.trim();
     const key = normalized.toLowerCase();
@@ -179,16 +264,17 @@ function createClaudeCliAdditionalModelOptions(config: AppConfig, profile?: Prof
 
     const catalogId = stripClaudeCodeOneMillionContextSuffix(route.targetModel);
     const modelDiscovery = providerModelDiscoveryForSelector(config, catalogId);
-    const maxInputTokens = claudeGatewayModelContextWindow(
+    const maxInputTokens = route.contextLimit ?? claudeGatewayModelContextWindow(
       modelDiscovery.catalogEntry,
       route.oneMillionContext,
       modelDiscovery.metadata
     );
     const maxOutputTokens = claudeGatewayModelMaxOutputTokens(modelDiscovery.catalogEntry, modelDiscovery.metadata);
-    const name = route.oneMillionContext ? `${route.displayName} (1M context)` : route.displayName;
+    const name = route.oneMillionContext && !route.contextLimit ? `${route.displayName} (1M context)` : route.displayName;
     options.push({
       capabilities: createClaudeCodeModelCapabilities(modelDiscovery.catalogEntry, {
         maxInputTokens,
+        ...(route.contextLimit ? { supportsOneMillionContext: route.oneMillionContext } : {}),
         oneMillionContext: route.oneMillionContext,
         ...gatewayModelCapabilityOverrides(config, route.targetModel, modelDiscovery.metadata)
       }),
@@ -258,11 +344,10 @@ function createOpenAICompatibleGatewayModelsResponse(config: AppConfig, profile?
 
 export function createClaudeCliAutoCompactWindows(config: AppConfig, profile?: ProfileConfig): Record<string, number> {
   const windows: Record<string, number> = {};
-  const routes = buildClaudeAppGatewayModelRoutes(config, claudeAppGatewayModelRouteOptions);
-  for (const route of filterClaudeModelRoutes(config, profile, routes)) {
+  for (const route of desktopRoutes(config, profile)) {
     const catalogId = stripClaudeCodeOneMillionContextSuffix(route.targetModel);
     const modelDiscovery = providerModelDiscoveryForSelector(config, catalogId);
-    const maxInputTokens = claudeGatewayModelContextWindow(
+    const maxInputTokens = route.contextLimit ?? claudeGatewayModelContextWindow(
       modelDiscovery.catalogEntry,
       route.oneMillionContext,
       modelDiscovery.metadata
@@ -312,16 +397,13 @@ function createClaudeAppGatewayModelsResponse(
   config: AppConfig,
   options: { claudeCode?: boolean; contextArchiveCompact?: boolean; profile?: ProfileConfig } = {}
 ): Record<string, unknown> {
-  const routes = filterClaudeModelRoutes(config, options.profile, buildClaudeAppGatewayModelRoutes(config, {
-    ...claudeAppGatewayModelRouteOptions,
-    defaultTargetModel: options.profile?.model
-  }));
+  const routes = desktopRoutes(config, options.profile, options.profile?.model);
   const data = routes.map((route) => {
     const catalogId = stripClaudeCodeOneMillionContextSuffix(route.targetModel);
     const modelDiscovery = providerModelDiscoveryForSelector(config, catalogId);
     const catalogEntry = modelDiscovery.catalogEntry;
     const modelMetadata = modelDiscovery.metadata;
-    const maxInputTokens = claudeGatewayModelContextWindow(catalogEntry, route.oneMillionContext, modelMetadata);
+    const maxInputTokens = route.contextLimit ?? claudeGatewayModelContextWindow(catalogEntry, route.oneMillionContext, modelMetadata);
     const maxOutputTokens = claudeGatewayModelMaxOutputTokens(catalogEntry, modelMetadata);
     const exposeOneMillionContextVariant = options.claudeCode && route.oneMillionContext;
     return {
@@ -329,11 +411,12 @@ function createClaudeAppGatewayModelsResponse(
       capabilities: createClaudeCodeModelCapabilities(catalogEntry, {
         contextArchiveCompact: options.contextArchiveCompact,
         maxInputTokens,
+        ...(route.contextLimit ? { supportsOneMillionContext: route.oneMillionContext } : {}),
         oneMillionContext: route.oneMillionContext,
         ...gatewayModelCapabilityOverrides(config, route.targetModel, modelMetadata)
       }),
       created_at: "1970-01-01T00:00:00Z",
-      display_name: exposeOneMillionContextVariant
+      display_name: exposeOneMillionContextVariant && !route.contextLimit
         ? `${route.displayName} (1M context)`
         : route.displayName,
       context_window: maxInputTokens,
@@ -714,6 +797,7 @@ function createClaudeCodeModelCapabilities(
     oneMillionContext?: boolean;
     reasoning?: boolean;
     reasoningLevels?: string[];
+    supportsOneMillionContext?: boolean;
   } = {}
 ): Record<string, unknown> {
   if (!entry) {
@@ -747,7 +831,7 @@ function createClaudeCodeModelCapabilities(
   const supportsAudioOutput = readCatalogCapability(capabilities, "audioOutput") || outputModalities.has("audio");
   const supportsVideoInput = readCatalogCapability(capabilities, "videoInput") || inputModalities.has("video");
   const maxInputTokens = options.maxInputTokens ?? modelCatalogMaxInputTokens(entry);
-  const supportsOneMillionContext = maxInputTokens >= 1_000_000 || Boolean(entry.limits?.supports1MContext);
+  const supportsOneMillionContext = options.supportsOneMillionContext ?? (maxInputTokens >= 1_000_000 || Boolean(entry.limits?.supports1MContext));
 
   return {
     audio_input: { supported: supportsAudioInput },

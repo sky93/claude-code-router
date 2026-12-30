@@ -36,7 +36,7 @@ import { prepareCursorOpenAICompatChatBody } from "@ccr/core/gateway/features/cu
 import { filteredResponseHeaders, formatError, formatUpstreamErrorForLog, forwardHeaders, inferGatewayClient, readRequestBody, sendJson, shouldCaptureGatewayUsage, shouldSendBody, stripLocalGatewayAuthHeaders } from "@ccr/core/gateway/http/io";
 import { appendAggregateErrorAttemptSummary, shouldBufferAggregateErrorBody } from "@ccr/core/gateway/http/error-detail";
 import { parseJsonObjectSafe, serializeJsonBody, takeJsonObject } from "@ccr/core/gateway/http/body";
-import { createGatewayModelsResponse, prepareClaudeAppDiscoveredModelRequest, prepareClaudeCodeDiscoveredModelRequest, shouldServeGatewayModelsResponse } from "@ccr/core/gateway/features/model-discovery";
+import { createGatewayModelsResponse, isClaudeAppEffortVariant, prepareClaudeAppDiscoveredModelRequest, prepareClaudeCodeDiscoveredModelRequest, shouldServeGatewayModelsResponse } from "@ccr/core/gateway/features/model-discovery";
 import { providerProtocolForClientProtocol, resolveProviderLogName, resolveResponseProviderProtocol, sanitizeHeaderValue } from "@ccr/core/providers/runtime-topology";
 import { createBodySampler, requestLogSampled, shouldRecordRequestLogs } from "@ccr/core/observability/raw-trace-sync";
 import { RequestRouteTraceRecorder } from "@ccr/core/observability/route-trace";
@@ -153,6 +153,7 @@ export class GatewayRequestPipeline {
       routeTrace?.captureIngress();
       const headerNormalizationStartedAt = Date.now();
       const headers = forwardHeaders(request.headers);
+      delete headers["x-ccr-desktop-effort"];
       const strippedCcrRouteHeaderChanges = stripUntrustedCcrRouteHeaders(headers);
       const previousAuthorization = headers.authorization;
       const previousApiKey = headers["x-api-key"];
@@ -250,6 +251,9 @@ export class GatewayRequestPipeline {
         profile: authenticatedProfile
       });
       if (claudeAppModelRewrite) {
+        if (claudeAppModelRewrite.effort) {
+          headers["x-ccr-desktop-effort"] = claudeAppModelRewrite.effort;
+        }
         headers["x-ccr-claude-app-model-rewrite"] = sanitizeHeaderValue(claudeAppModelRewrite.diagnostic);
         bodyToForward = claudeAppModelRewrite.body;
         routedModel = claudeAppModelRewrite.routedModel;
@@ -265,6 +269,9 @@ export class GatewayRequestPipeline {
           startedAtMs: claudeAppModelRewriteStartedAt,
           target: routedModel ? { model: routedModel } : undefined
         });
+      } else if (method === "POST" && path === "/v1/messages" && isClaudeAppEffortVariant(requestedModel)) {
+        sendJson(response, 400, { error: { message: "Unavailable model effort variant" } });
+        return;
       }
       const modelBeforeRouting = requestLogRequestedModel(bodyToForward ?? requestBody, path);
       const usageAttributionConfig = coreGatewayUsageAttributionConfig(this.config);

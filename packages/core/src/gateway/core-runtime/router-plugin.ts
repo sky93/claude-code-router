@@ -55,6 +55,8 @@ import { hoistAnthropicToolResultImages } from "@ccr/core/gateway/features/anthr
 import { coreGatewayAuthHeader, rawTraceSyncHeader, rawTraceSyncPath, sdkCompatibleTokenHeaderNames } from "@ccr/core/gateway/internal/shared";
 import { gatewayRuntimeConfigControlPath, gatewayRuntimeConfigRevision } from "@ccr/core/gateway/runtime-config-control";
 import {
+  prepareClaudeAppDiscoveredModelRequest,
+  isClaudeAppEffortVariant,
   createClaudeCliBootstrapResponse,
   createGatewayModelsResponse,
   resolveGatewayPublicModelId
@@ -488,8 +490,15 @@ export async function createGatewayPlugin(input: GatewayPluginFactoryInput = {})
         const apiKey = await resolveApiKey(config, requestInput.request?.headers);
         const profile = profileForApiKey(config, apiKey);
         const modelBeforeRouting = requestedModelFromBody(requestInput.requestBody, path, requestInput.model);
+        const variant = path === "/v1/messages" && isClaudeAppEffortVariant(modelBeforeRouting);
+        const desktop = variant || (process.env.CCR_CLAUDE_DESKTOP_PROVIDER && /^claude-/i.test(modelBeforeRouting ?? ""))
+          ? prepareClaudeAppDiscoveredModelRequest(config, method, path, httpRequestBodyBuffer(requestInput.requestBody), { profile })
+          : undefined;
+        if (variant && !desktop?.variant) {
+          return { ok: false, status: 400, error: "Unavailable model effort variant" };
+        }
         const routeResponse = await routeWithRouter(router, {
-          body: requestInput.requestBody,
+          body: desktop ? JSON.parse(desktop.body.toString("utf8")) : requestInput.requestBody,
           headers: requestInput.request?.headers,
           method,
           path,
@@ -520,6 +529,7 @@ export async function createGatewayPlugin(input: GatewayPluginFactoryInput = {})
           openRouterDiscountContext
         );
         const headers = decisionHeaders(routeResponse.decision);
+        if (desktop?.effort) headers["x-ccr-desktop-effort"] = desktop.effort;
         return {
           headers: {
             ...headers,
@@ -1180,10 +1190,16 @@ function resolveCcrGatewayRoute(
   }
 
   const parsedSelector = parseProviderModelSelector(publicModel);
-  const targetProtocol = coreGatewayProviderProtocol(resolved.provider, protocol);
+  // Multi-protocol gateways may reserve Messages for Claude only.
+  const variant = readHeader(requestInput.request?.headers, "x-ccr-desktop-effort");
+  const openAI = /(?:^|\/)(?:~?gpt-|o[1-9](?:-|$))/i.test(resolved.model);
+  const preferredProtocol = variant && protocol === "anthropic_messages" && !/claude-/i.test(resolved.model)
+    ? (openAI ? "openai_responses" : "openai_chat_completions") : protocol;
+  const preferred = coreGatewayProviderProtocol(resolved.provider, preferredProtocol) ? preferredProtocol : protocol;
+  const targetProtocol = coreGatewayProviderProtocol(resolved.provider, preferred);
   const targetProviderName = coreGatewayProviderSelectorName(
     resolved.provider,
-    protocol,
+    preferred,
     parsedSelector?.provider,
     targetProtocol
   );
@@ -1325,6 +1341,7 @@ function stripUntrustedCcrRouteHeaders(headers: Record<string, HeaderValue> | un
   if (!headers) {
     return;
   }
+  delete headers["x-ccr-desktop-effort"];
   for (const header of ccrRouteHeaderNames) {
     delete headers[header];
   }

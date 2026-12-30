@@ -722,3 +722,67 @@ test("a retryable response with no time for backoff is recorded as the final att
   assert.deepEqual(outcomes[0].outcome, { statusCode: 429 });
   assert.ok(outcomes[0].durationMs >= 0);
 });
+
+test("Desktop Fable effort reaches Eden's Anthropic Messages attempt", (t) => {
+  const previous = process.env.CCR_CLAUDE_DESKTOP_PROVIDER;
+  process.env.CCR_CLAUDE_DESKTOP_PROVIDER = "Eden-AI";
+  t.after(() => {
+    if (previous === undefined) delete process.env.CCR_CLAUDE_DESKTOP_PROVIDER;
+    else process.env.CCR_CLAUDE_DESKTOP_PROVIDER = previous;
+  });
+  const config = createDefaultAppConfig();
+  config.Providers = [{
+    name: "Eden-AI", id: "eden",
+    models: ["claude-fable-5.1"],
+    capabilities: [{ baseUrl: "https://api.edenai.run/v3", type: "anthropic_messages" }]
+  }];
+  const path = "/v1/messages";
+  for (const effort of ["low", "medium", "high", "max"]) {
+    const body = { model: "claude-fable-5-1[1m]", messages: [], output_config: { effort }, thinking: { type: "adaptive" } };
+    const routed = prepareClaudeAppDiscoveredModelRequest(config, "POST", path, Buffer.from(JSON.stringify(body)));
+    const attempt = prepareGatewayUpstreamAttemptForTest({
+      config, method: "POST", path, headers: {}, body: JSON.parse(routed.body), routedModel: routed.routedModel
+    });
+    assert.equal(routed.routedModel, "Eden-AI/claude-fable-5.1");
+    assert.equal(attempt.headers["x-target-provider"], "eden::anthropic_messages");
+    assert.equal(attempt.body.model, "claude-fable-5.1");
+    assert.deepEqual(attempt.body.output_config, { effort });
+    assert.deepEqual(attempt.body.thinking, body.thinking);
+  }
+});
+
+test("Claude Desktop provider IDs survive ordering, defaults and duplicate model versions", (t) => {
+  const previous = process.env.CCR_CLAUDE_DESKTOP_PROVIDER;
+  process.env.CCR_CLAUDE_DESKTOP_PROVIDER = "Eden-AI";
+  t.after(() => {
+    if (previous === undefined) delete process.env.CCR_CLAUDE_DESKTOP_PROVIDER;
+    else process.env.CCR_CLAUDE_DESKTOP_PROVIDER = previous;
+  });
+  const config = createDefaultAppConfig();
+  config.Providers = ["Wallgold API Console", "Eden-AI", "Third"].map((name, i) => ({
+    name, id: "provider-" + i,
+    models: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"]
+      .map(model => i === 1 ? model.replace("5-5", "5.5") : model),
+    capabilities: [{ baseUrl: "https://example.org", type: "anthropic_messages" }]
+  }));
+  const routes = buildClaudeAppGatewayModelRoutes(config);
+  assert.equal(new Set(routes.map(r => r.id)).size, 12);
+  const reversed = { ...config, Providers: [...config.Providers].reverse() };
+  for (const route of routes) {
+    const [name, model] = route.targetModel.split("/");
+    const provider = config.Providers.find(p => p.name === name);
+    if (name === "Eden-AI") assert.equal(route.id, model.replace(".", "-"));
+    else assert.match(route.id, /^anthropic\/claude-ccr-h/);
+    const path = "/v1/messages";
+    const body = { model: route.id + "[1m]", messages: [], output_config: { effort: "medium" } };
+    const routed = prepareClaudeAppDiscoveredModelRequest(reversed, "POST", path, Buffer.from(JSON.stringify(body)),
+      { profile: { model: "Third/claude-opus-5-5" } });
+    assert.equal(routed.routedModel, route.targetModel);
+    const attempt = prepareGatewayUpstreamAttemptForTest({
+      config: reversed, method: "POST", path, headers: {}, body: JSON.parse(routed.body), routedModel: routed.routedModel
+    });
+    assert.equal(attempt.headers["x-target-provider"], provider.id + "::anthropic_messages");
+    assert.equal(attempt.body.model, model);
+    assert.deepEqual(attempt.body.output_config, body.output_config);
+  }
+});

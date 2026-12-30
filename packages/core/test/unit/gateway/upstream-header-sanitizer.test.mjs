@@ -324,3 +324,18 @@ test("gateway sanitizer hook does not forward reverse proxy metadata to provider
     "x-custom-provider-header": "custom-value"
   });
 });
+
+test("Desktop effort uses the target wire protocol without leaking the internal marker", () => {
+  const [hook] = createGatewayPlugin().providerHooks;
+  for (const type of ["openai_responses", "openai_chat_completions"]) {
+    const headers = {"x-ccr-desktop-effort":"xhigh"};
+    const out = hook.transformRequest({
+      request: {headers}, targetProviderConfig: {type},
+      upstreamRequest: {headers, url:"https://example.org", body:{model:"gpt-6.3-astra",reasoning:{summary:"auto"},output_config:{effort:"low"}}}
+    }).value;
+    assert.equal(out.headers["x-ccr-desktop-effort"], undefined);
+    assert.equal(out.body.output_config, undefined);
+    if (type === "openai_responses") assert.deepEqual(out.body.reasoning,{summary:"auto",effort:"xhigh"});
+    else assert.equal(out.body.reasoning_effort,"xhigh");
+  }
+});

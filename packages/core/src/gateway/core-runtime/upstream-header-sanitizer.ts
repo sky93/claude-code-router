@@ -300,6 +300,31 @@ function joinUrlPath(base: string, remainder: string): string {
   return `${base}/${normalizedRemainder}`;
 }
 
+// Apply the selected variant after protocol conversion. The internal header
+// is stripped at this boundary and is never forwarded to the provider.
+function withDesktopEffort(input: ProviderPluginRequestInput): unknown {
+  const value = input.request?.headers?.["x-ccr-desktop-effort"];
+  const effort = typeof value === "string" ? value : undefined;
+  const body = input.upstreamRequest.body;
+  if (!effort || !/^(minimal|low|medium|high|xhigh|max|ultra)$/.test(effort) ||
+      !body || typeof body !== "object" || Array.isArray(body) || Buffer.isBuffer(body)) return body;
+  const next = { ...body } as Record<string, unknown>;
+  const type = input.targetProviderConfig?.type;
+  if (type === "openai_responses" || type === "openai_chat_completions") {
+    delete next.output_config;
+    delete next.thinking;
+    if (type === "openai_responses") {
+      delete next.reasoning_effort;
+      next.reasoning = { ...(next.reasoning as object), effort };
+    } else {
+      delete next.reasoning;
+      next.reasoning_effort = effort;
+    }
+    return next;
+  }
+  return body;
+}
+
 export function createGatewayPlugin() {
   return {
     providerHooks: [{
@@ -307,6 +332,7 @@ export function createGatewayPlugin() {
       transformRequest(input: ProviderPluginRequestInput) {
         const upstreamRequest = {
           ...input.upstreamRequest,
+          body: withDesktopEffort(input),
           headers: mergeUpstreamProviderHeaders(input.request?.headers, input.upstreamRequest.headers),
           url: rewriteUpstreamProviderUrl(input.upstreamRequest.url, input.targetProviderConfig, input.config)
         };
