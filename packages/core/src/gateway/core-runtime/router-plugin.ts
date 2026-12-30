@@ -1148,10 +1148,13 @@ function resolveCcrGatewayRoute(
     return undefined;
   }
 
-  const routedModel = normalizeRouteSelector(
-    readHeader(requestInput.request?.headers, ccrRoutedModelHeader) ??
-      requestedModelFromBody(requestInput.requestBody, path, requestInput.model)
-  );
+  const headers = requestInput.request?.headers;
+  let pinnedModel = readHeader(headers, ccrRoutedModelHeader);
+  if (pinnedModel && readHeader(headers, guardrailMarkerHeader) === "1") {
+    // Review requests encode the whole selector to preserve non-ASCII names.
+    try { pinnedModel = decodeURIComponent(pinnedModel); } catch { return undefined; }
+  }
+  const routedModel = normalizeRouteSelector(pinnedModel ?? requestedModelFromBody(requestInput.requestBody, path, requestInput.model));
   if (!routedModel) {
     return undefined;
   }

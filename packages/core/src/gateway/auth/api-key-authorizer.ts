@@ -58,7 +58,7 @@ export async function authorize(
 }
 
 function isDedicatedGuardrailKey(config: AppConfig, apiKey: ApiKeyConfig): boolean {
-  return apiKey.key !== config.APIKEY && !apiKey.id.startsWith("profile:") && apiKey.id === guardrailClientKeyId(config);
+  return !apiKey.id.startsWith("profile:") && apiKey.id === guardrailClientKeyId(config);
 }
 
 export async function resolveApiKeyFromHeaders(
@@ -77,7 +77,7 @@ export async function resolveApiKeyFromHeaders(
     apiKeys = await configuredApiKeys(config, { ...options, refresh: true });
     apiKey = findApiKeyByToken(apiKeys, token);
   }
-  return apiKey && !isApiKeyExpired(apiKey) ? apiKey : undefined;
+  return apiKey && !isApiKeyExpired(apiKey) && !isDedicatedGuardrailKey(config, apiKey) ? apiKey : undefined;
 }
 
 export async function handleClaudeCodeWifTokenRequest(

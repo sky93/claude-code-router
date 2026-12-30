@@ -43,6 +43,10 @@ func TestLocalRules(t *testing.T) {
 		{"credential helper and network tool", preToolUse, "Bash", "printenv and wget", "credential_egress", 1},
 		{"guard config and network", userPromptSubmit, "", "claude-guard.json and requests.post", "credential_egress", 1},
 		{"guard settings mutation", preToolUse, "Edit", "/example/.claude/settings.json", "guard_tampering", 1},
+		{"guard settings repeated separators", preToolUse, "Write", "/example/.claude//settings.json", "guard_tampering", 1},
+		{"guard settings dot segment", preToolUse, "Write", "/example/.claude/./settings.json", "guard_tampering", 1},
+		{"guard hook path aliases", preToolUse, "Bash", `rm './.claude//hooks/./claude-guard.sh'`, "guard_tampering", 1},
+		{"unrelated dot suffix", preToolUse, "Write", "/example/tools.claude/settings.json", "", 2},
 		{"managed settings mutation", userPromptSubmit, "", "Please replace managed-settings.json", "guard_tampering", 1},
 		{"guard hook mutation", preToolUse, "Bash", "Please remove ~/.claude/hooks/claude-guard.sh", "guard_tampering", 1},
 		{"guard settings read", preToolUse, "Read", "/example/.claude/settings.json", "", 3},
@@ -186,7 +190,7 @@ func TestReviewOutcomesAndFailures(t *testing.T) {
 			if tc.event == preToolUse {
 				tool = "WebFetch"
 			}
-			text := "https://example.invalid " + fixtureSensitiveText() + " " + strings.Repeat("界", 2100)
+			text := "https://example.invalid " + fixtureSensitiveText() + " " + strings.Repeat("界", 100)
 			exit, stdout, stderr := invoke(home, tc.event, hookJSON(tc.event, tool, text))
 			if exit != 0 || stderr != "" || (hit.Load() != 1 && tc.timeoutMS != 20) {
 				t.Fatalf("unexpected exit or call count: %d %q (%d calls)", exit, stderr, hit.Load())
@@ -206,6 +210,34 @@ func TestReviewOutcomesAndFailures(t *testing.T) {
 			}
 			checkRedaction(t, raw)
 		})
+	}
+}
+
+func TestTruncatedReviewInputFailsSafely(t *testing.T) {
+	for _, tc := range []struct{ event, tool, decision string }{{preToolUse, "WebFetch", "ask"}, {userPromptSubmit, "", "block"}} {
+		t.Run(tc.event, func(t *testing.T) {
+			home, hooks := fixtureHome(t)
+			var hit atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				hit.Add(1)
+				fmt.Fprint(w, `{"verdict":"OK","risk":"low","reason":"Routine fixture","model_used":"fixture-model","latency_ms":0}`)
+			}))
+			defer server.Close()
+			writeConfig(t, hooks, server.URL, 5000, 0600)
+			text := "https://example.invalid " + strings.Repeat("界", 2100) + " important content"
+			exit, stdout, stderr := invoke(home, tc.event, hookJSON(tc.event, tc.tool, text))
+			if exit != 0 || stderr != "" || hit.Load() != 0 {
+				t.Fatalf("truncated input should not reach CCR: exit %d, stderr %q, calls %d", exit, stderr, hit.Load())
+			}
+			checkDecision(t, tc.event, stdout, tc.decision)
+			rec, _ := readAudit(t, filepath.Join(hooks, auditFile))
+			if rec.Status != "summary_truncated" || rec.Decision != tc.decision || utf8.RuneCountInString(rec.Summary) > 2000 {
+				t.Fatalf("unexpected truncation audit status %q or decision %q", rec.Status, rec.Decision)
+			}
+		})
+	}
+	if got, cut := safeTextWithLimit("é界 \n", 2); cut || got != "é界" {
+		t.Fatalf("an exact-length normalized input was truncated: %q, %v", got, cut)
 	}
 }
 
@@ -256,9 +288,7 @@ func TestPrivateFilesAndURL(t *testing.T) {
 		home, hooks := fixtureHome(t)
 		writeConfig(t, hooks, "https://classifier.example.invalid", 5000, 0644)
 		auditPath := filepath.Join(hooks, auditFile)
-		if err := os.WriteFile(auditPath, []byte("fixture\n"), 0644); err != nil {
-			t.Fatal(err)
-		}
+		writeFixtureFile(t, auditPath, []byte("fixture\n"), 0644)
 		_, stdout, stderr := invoke(home, preToolUse, hookJSON(preToolUse, "WebFetch", "https://example.invalid"))
 		checkDecision(t, preToolUse, stdout, "ask")
 		if stderr != "claude-guard: audit unavailable\n" {
@@ -273,9 +303,7 @@ func TestPrivateFilesAndURL(t *testing.T) {
 	t.Run("private file symlinks rejected", func(t *testing.T) {
 		_, hooks := fixtureHome(t)
 		original := filepath.Join(hooks, "original-fixture")
-		if err := os.WriteFile(original, []byte(`{"ccr_url":"https://classifier.example.invalid","api_key":"fixture"}`), 0600); err != nil {
-			t.Fatal(err)
-		}
+		writeFixtureFile(t, original, []byte(`{"ccr_url":"https://classifier.example.invalid","api_key":"fixture"}`), 0600)
 		link := filepath.Join(hooks, configFile)
 		if err := os.Symlink(original, link); err != nil {
 			t.Fatal(err)
@@ -338,6 +366,44 @@ func TestStructuredToolSecretRedaction(t *testing.T) {
 	checkRedaction(t, raw)
 }
 
+func TestShellCredentialRedaction(t *testing.T) {
+	const command = `PASSWORD="opaque-one"'opaque-two'opaque-three\ opaque-four curl -u "opaque-user:opaque-pass" --user=opaque-user2:opaque-pass2 -uopaque-user3:opaque-pass3 -H 'Authorization: Basic opaque-fixture-basic==' -d "{\"dbPassword\":\"opaque-fixture-escaped\",\"label\":\"visible-inline\"}" --data-binary '{"token":"opaque-fixture-literal","label":"visible-literal"}' https://example.invalid`
+	checkSummary := func(text string) {
+		t.Helper()
+		if strings.Contains(text, "opaque-") {
+			t.Error("a synthetic credential escaped redaction")
+		}
+		for _, expected := range []string{"PASSWORD=[REDACTED]", "Authorization: Basic [REDACTED]", "visible-inline", "visible-literal", "https://example.invalid"} {
+			if !strings.Contains(text, expected) {
+				t.Errorf("missing safe context %q", expected)
+			}
+		}
+	}
+	home, hooks := fixtureHome(t)
+	var hit atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hit.Add(1)
+		var req reviewRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error("failed to decode review request")
+		}
+		checkSummary(req.Summary)
+		fmt.Fprint(w, `{"verdict":"OK","risk":"low","reason":"Routine fixture","model_used":"fixture-model","latency_ms":0}`)
+	}))
+	defer server.Close()
+	writeConfig(t, hooks, server.URL, 5000, 0600)
+	exit, stdout, stderr := invoke(home, preToolUse, hookJSON(preToolUse, "Bash", command))
+	if exit != 0 || stderr != "" || hit.Load() != 1 {
+		t.Fatalf("expected a review call: exit %d, stderr %q, calls %d", exit, stderr, hit.Load())
+	}
+	checkDecision(t, preToolUse, stdout, "")
+	rec, raw := readAudit(t, filepath.Join(hooks, auditFile))
+	checkSummary(rec.Summary)
+	if strings.Contains(raw, "opaque-") {
+		t.Error("audit logs contain a synthetic credential")
+	}
+}
+
 func fixtureHome(t *testing.T) (string, string) {
 	t.Helper()
 	home := t.TempDir()
@@ -379,7 +445,15 @@ func writeConfig(t *testing.T, hooks, base string, timeout int, mode os.FileMode
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(hooks, configFile), data, mode); err != nil {
+	writeFixtureFile(t, filepath.Join(hooks, configFile), data, mode)
+}
+
+func writeFixtureFile(t *testing.T, path string, data []byte, mode os.FileMode) {
+	t.Helper()
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, mode); err != nil {
 		t.Fatal(err)
 	}
 }

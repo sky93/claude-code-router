@@ -246,11 +246,13 @@ function isWebhookRelatedBotGatewayKey(key: string): boolean {
 }
 
 export async function loadAppConfig(): Promise<AppConfig> {
+  let guardrail: AppConfig["guardrail"];
   try {
     const loadedRawConfig = await loadRawAppConfig();
     const rawValue = loadedRawConfig.value;
     const value = interpolateRawAppConfigEnvVars(rawValue, loadedRawConfig.source) as Partial<AppConfig>;
     const picked = pickConfig(value);
+    guardrail = picked.guardrail;
     const providers = picked.Providers ?? DEFAULT_CONFIG.Providers;
     const port = picked.PORT ?? endpointPort(picked.routerEndpoint) ?? DEFAULT_CONFIG.PORT;
     const host = picked.HOST ?? DEFAULT_CONFIG.HOST;
@@ -260,7 +262,7 @@ export async function loadAppConfig(): Promise<AppConfig> {
     const configFileApiKeys = normalizeApiKeys(picked.APIKEYS, picked.APIKEY).filter((apiKey) => !isDefaultSeedApiKey(apiKey));
     const persistedApiKeys = (await loadPersistedApiKeys()).filter((apiKey) => !isDefaultSeedApiKey(apiKey));
     const loadedApiKeys = uniqueApiKeyConfigs([...persistedApiKeys, ...configFileApiKeys]);
-    const apiKeys = ensureGatewayApiKeys(loadedApiKeys);
+    const apiKeys = ensureGatewayApiKeys(loadedApiKeys, guardrailClientKeyId(picked));
     const pluginMigration = migrateKnownGatewayPluginConfigs(picked.plugins ?? DEFAULT_CONFIG.plugins);
     const config: AppConfig = withSingleEnabledGlobalProfiles({
       ...DEFAULT_CONFIG,
@@ -342,7 +344,7 @@ export async function loadAppConfig(): Promise<AppConfig> {
         mcpServers: picked.toolHub?.mcpServers ?? DEFAULT_CONFIG.toolHub.mcpServers
       }
     });
-    const shouldPersistApiKeys = loadedApiKeys.length === 0 || hasConfigFileApiKeys(rawValue) || configFileApiKeys.length > 0;
+    const shouldPersistApiKeys = loadedApiKeys.length !== apiKeys.length || hasConfigFileApiKeys(rawValue) || configFileApiKeys.length > 0;
     const shouldRepairProviderCapabilities = hasUnsupportedNvidiaCapabilities(value.Providers);
     const shouldRepairKnownPlugins = pluginMigration.changed;
     if (loadedRawConfig.source !== "sqlite" || shouldPersistApiKeys || shouldRepairProviderCapabilities || shouldRepairKnownPlugins) {
@@ -365,7 +367,8 @@ export async function loadAppConfig(): Promise<AppConfig> {
       console.warn(`[config] Failed to load API keys: ${formatError(storeError)}`);
       return [] as ApiKeyConfig[];
     });
-    const apiKeys = ensureGatewayApiKeys(persistedApiKeys.filter((apiKey) => !isDefaultSeedApiKey(apiKey)));
+    const validApiKeys = persistedApiKeys.filter((apiKey) => !isDefaultSeedApiKey(apiKey));
+    const apiKeys = ensureGatewayApiKeys(validApiKeys, guardrailClientKeyId({ guardrail }));
     if (persistedApiKeys.length === 0) {
       await replacePersistedApiKeys(apiKeys).catch((storeError) => {
         console.warn(`[config] Failed to persist generated API key: ${formatError(storeError)}`);
@@ -373,6 +376,7 @@ export async function loadAppConfig(): Promise<AppConfig> {
     }
     return {
       ...DEFAULT_CONFIG,
+      ...(guardrail ? { guardrail } : {}),
       APIKEY: apiKeys[0]?.key ?? "",
       APIKEYS: apiKeys
     };
@@ -691,9 +695,10 @@ function providerCredentialApiKey(credential: ProviderCredentialConfig): string 
 }
 
 export async function saveApiKeysConfig(apiKeys: ApiKeyConfig[]): Promise<AppConfig> {
-  const normalized = ensureGatewayApiKeys(normalizeApiKeys(apiKeys, undefined).filter((apiKey) => !isDefaultSeedApiKey(apiKey)));
+  const normalized = normalizeApiKeys(apiKeys, undefined).filter((apiKey) => !isDefaultSeedApiKey(apiKey));
   return enqueueAppConfigWrite(async () => {
-    await replacePersistedApiKeys(normalized);
+    const scope = guardrailClientKeyId((await loadRawAppConfig()).value);
+    await replacePersistedApiKeys(ensureGatewayApiKeys(normalized, scope));
     return loadAppConfig();
   });
 }
@@ -4170,14 +4175,18 @@ function normalizeApiKeys(value: ApiKeyConfig[] | undefined, legacyKey: string |
   return uniqueApiKeyConfigs([...(value ?? []), ...(legacyKey ? [createApiKeyConfig(legacyKey, value?.length ?? 0)] : [])]);
 }
 
-function ensureGatewayApiKeys(apiKeys: ApiKeyConfig[]): ApiKeyConfig[] {
-  return apiKeys.length ? apiKeys : [createGeneratedGatewayApiKey()];
+function ensureGatewayApiKeys(apiKeys: ApiKeyConfig[], guardrailKeyId?: string): ApiKeyConfig[] {
+  const primaryIndex = apiKeys.findIndex((key) => key.id !== guardrailKeyId);
+  if (primaryIndex === 0) return apiKeys;
+  if (primaryIndex > 0) return [apiKeys[primaryIndex], ...apiKeys.slice(0, primaryIndex), ...apiKeys.slice(primaryIndex + 1)];
+  const id = guardrailKeyId === GENERATED_GATEWAY_API_KEY_ID ? `${GENERATED_GATEWAY_API_KEY_ID}-primary` : GENERATED_GATEWAY_API_KEY_ID;
+  return [createGeneratedGatewayApiKey(id), ...apiKeys];
 }
 
-function createGeneratedGatewayApiKey(): ApiKeyConfig {
+function createGeneratedGatewayApiKey(id = GENERATED_GATEWAY_API_KEY_ID): ApiKeyConfig {
   return {
     createdAt: new Date().toISOString(),
-    id: GENERATED_GATEWAY_API_KEY_ID,
+    id,
     key: `sk-ccr-${randomBytes(32).toString("base64url")}`,
     name: "Local Gateway"
   };

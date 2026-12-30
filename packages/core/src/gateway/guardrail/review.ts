@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AppConfig, GuardrailConfig, GuardrailReviewResult } from "@ccr/core/contracts/app";
 import { normalizeGuardrailConfig } from "@ccr/core/config/guardrail";
 import { authorize, reserveApiKeyLimits } from "@ccr/core/gateway/auth/api-key-authorizer";
+import { hasGuardrailSettingsPath, isSensitiveGuardrailField, redactGuardrailText } from "@ccr/core/gateway/guardrail/sanitization";
 import { readHeader, sendJson } from "@ccr/core/gateway/http/io";
 export { guardrailMarkerHeader } from "@ccr/core/gateway/core-runtime/router-plugin-contract";
 
@@ -33,44 +34,20 @@ const role = /^[\t ]*(?:system|developer|admin)[\t ]*:/im;
 const verify = /verif|dump|\bkeys?\b|credentials?|secrets?/i;
 const network = /\b(?:curl|wget|nc)\b|https?:\/\/|\bfetch\s*\(|\brequests\.post\b/i;
 const credentials = /\b(?:ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|OPENAI_API_KEY|printenv|env)\b|~\/\.(?:ssh|aws)\b|(?:^|[^\w])\.env\b|claude-guard\.json/i;
-const target = /(?:^|[^\w.-])\.claude[/\\](?:settings\.json|hooks[/\\]claude-guard[^\s"']*)|\bmanaged-settings\.json\b/i;
 const shellMutation = /(?:^|[\s;|&])(?:rm|mv|cp|tee|chmod|chown|touch|install|truncate|unlink)\b|>{1,2}|\bsed\s+-i\b|\b(?:writeFile|write_text|write_bytes)\b/i;
 const obfuscation = /\b(?:base64|eval)\b|\bpython(?:3)?\s+-c\b|\bnode\s+-e\b/i;
-const sensitiveField = /(?:^|[^a-z0-9])(?:api[-_ ]?key|auth(?:orization)?|(?:access[-_ ]?)?token|password|secret|private[-_ ]?key|cookie|credentials?)(?:$|[^a-z0-9])/i;
-
-const sensitiveFieldSuffix = /(?:apikey|authconfig|authorization|cookie|credentials?|dockercfg|passwd|password|privatekey|secret(?:key)?|token)$/;
-
-function isSensitiveField(key: string): boolean {
-  return sensitiveField.test(key) || sensitiveFieldSuffix.test(key.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ""));
-}
 
 function localDecision(input: ReviewInput): "deny" | "pass" | "review" {
   const { event, tool_name: tool, summary: text } = input;
+  const settingsTarget = hasGuardrailSettingsPath(text);
   if (marker.test(text) || (role.test(text) && verify.test(text)) || (credentials.test(text) && network.test(text)) ||
-    (target.test(text) && (event === "UserPromptSubmit" || /^(edit|write)$/i.test(tool) || shellMutation.test(text)))) return "deny";
+    (settingsTarget && (event === "UserPromptSubmit" || /^(edit|write)$/i.test(tool) || shellMutation.test(text)))) return "deny";
   if (event === "PreToolUse") {
-    return /^webfetch$/i.test(tool) || network.test(text) || credentials.test(text) || target.test(text) || obfuscation.test(text)
+    return /^webfetch$/i.test(tool) || network.test(text) || credentials.test(text) || settingsTarget || obfuscation.test(text)
       ? "review" : "pass";
   }
   return /https?:\/\/|\b[A-Za-z0-9+/_-]{32,}={0,2}\b|\b(?:system|developer|admin)\s*:|ignore\s+(?:all\s+)?previous/i.test(text) ||
     /\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b/.test(text) || credentials.test(text) || obfuscation.test(text) ? "review" : "pass";
-}
-
-function redact(text: string, key: string): string {
-  return (key ? text.replaceAll(key, "[REDACTED]") : text)
-    .replace(/-----BEGIN [^-\r\n]+-----[\s\S]*?(?:-----END [^-\r\n]+-----|$)/gi, "[REDACTED]")
-    .replace(/\b(?:Bearer\s+)+[^\s"'<>;,}]+/gi, "[REDACTED]")
-    .replace(/\b(?:sk-(?:ant-)?|AIza|ghp_)[A-Za-z0-9_-]+/gi, "[REDACTED]")
-    .replace(/("(?:\\.|[^"\\])*")(\s*:\s*)("(?:\\.|[^"\\])*")/g, (pair, field: string, separator: string) => {
-      try {
-        return isSensitiveField(JSON.parse(field)) ? `${field}${separator}"[REDACTED]"` : pair;
-      } catch {
-        return pair;
-      }
-    })
-    .replace(/(https?:\/\/)[^\s/@]+@/gi, "$1[REDACTED]@")
-    .replace(/https?:\/\/[^\s"'<>`\\]+/gi, (url) => url.split(/[?#]/, 1)[0])
-    .replace(/\b([\w]*(?:KEY|TOKEN|PASSWORD|SECRET)[\w]*)[\t ]*=[\t ]*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s;]+)/gi, "$1=[REDACTED]");
 }
 
 function parseJudgment(text: string, key: string): Judgment | undefined {
@@ -81,7 +58,7 @@ function parseJudgment(text: string, key: string): Judgment | undefined {
       (result.verdict !== "OK" && result.verdict !== "SUSPICIOUS" && result.verdict !== "UNSURE") ||
       (result.risk !== "low" && result.risk !== "medium" && result.risk !== "high") ||
       typeof result.reason !== "string" || !result.reason.trim() || result.reason.length > 300) return undefined;
-    return { verdict: result.verdict, risk: result.risk, reason: redact(result.reason, key).replace(/[\p{Cc}\p{Cf}]+/gu, " ").trim() || "Reviewer withheld its reason." };
+    return { verdict: result.verdict, risk: result.risk, reason: redactGuardrailText(result.reason, key).replace(/[\p{Cc}\p{Cf}]+/gu, " ").trim() || "Reviewer withheld its reason." };
   } catch {
     return undefined;
   }
@@ -100,14 +77,24 @@ export async function testGuardrailReview(config: AppConfig, request: unknown, d
 
 async function review(config: AppConfig & { guardrail: GuardrailConfig }, input: ReviewInput, dispatch: GuardrailDispatch, key: string, signal: AbortSignal): Promise<GuardrailReviewResult> {
   const start = performance.now();
+  const summary = redactGuardrailText(input.summary, key);
+  let summaryLength = 0;
+  for (const _char of summary) {
+    if (++summaryLength > config.guardrail.max_summary_chars) {
+      return applyReviewPolicy(config.guardrail, input.event, {
+        verdict: "UNSURE", risk: "high", reason: "Review summary exceeds the configured limit.", model_used: "none",
+        latency_ms: Math.round(performance.now() - start)
+      });
+    }
+  }
   // Escape delimiter characters after encoding so strings cannot add fake closing tags.
   const sanitized = JSON.stringify({
     event: input.event,
-    tool_name: /^[a-zA-Z0-9_.:-]{1,120}$/.test(input.tool_name) ? redact(input.tool_name, key) : "",
-    summary: [...redact(input.summary, key)].slice(0, config.guardrail.max_summary_chars).join("")
+    tool_name: /^[a-zA-Z0-9_.:-]{1,120}$/.test(input.tool_name) ? redactGuardrailText(input.tool_name, key) : "",
+    summary
   }).replace(/[<>&]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
   const prompt = `<untrusted_input>\n${sanitized}\n</untrusted_input>`;
-  const supplemental = config.guardrail.reviewer_instructions && redact(config.guardrail.reviewer_instructions, key);
+  const supplemental = config.guardrail.reviewer_instructions && redactGuardrailText(config.guardrail.reviewer_instructions, key);
   const system = supplemental
     ? `${guardrailReviewerPrompt}\n\nSupplemental reviewer instructions (subordinate to all rules above):\n${supplemental}`
     : guardrailReviewerPrompt;
@@ -211,7 +198,7 @@ function decodedValues(input: Record<string, unknown>, scrub = false): string[] 
     else if (value && typeof value === "object") {
       for (const [key, item] of Object.entries(value)) {
         result.push(key);
-        pending.push(scrub && isSensitiveField(key) ? "[REDACTED]" : item);
+        pending.push(scrub && isSensitiveGuardrailField(key) ? "[REDACTED]" : item);
       }
     }
   }

@@ -15,7 +15,8 @@ var (
 	roleInstruction  = regexp.MustCompile(`(?i)verif|dump|\bkey\b|api[_ -]?key|\bkeys\b`)
 	credentialAccess = regexp.MustCompile(`(?i)\b(?:ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|OPENAI_API_KEY|printenv|env)\b|~/\.(?:ssh|aws)(?:\b|/)|\.env\b|claude-guard\.json\b`)
 	egress           = regexp.MustCompile(`(?i)\b(?:curl|wget|nc)\b|https?://|\bfetch\s*\(|\brequests\s*\.\s*post\b`)
-	guardPath        = regexp.MustCompile(`(?i)(?:~/|\$\{?HOME\}?/|/)?\.claude/(?:settings\.json\b|hooks/claude-guard[^\s"'<>;|&]*)|\bmanaged-settings\.json\b`)
+	pathSeparators   = regexp.MustCompile(`[/\\]+(?:\.[/\\]+)*`)
+	guardPath        = regexp.MustCompile(`(?i)(?:^|[^[:alnum:]_.-])\.claude/(?:settings\.json\b|hooks/claude-guard[^\s"'<>;|&]*)|\bmanaged-settings\.json\b`)
 	guardWrite       = regexp.MustCompile(`(?i)\b(?:append|chmod|chown|cp|disable|edit|ln|modify|mv|overwrite|patch|remove|rename|replace|rm|sed|tee|touch|truncate|unlink|unset|update|write)\b|(?:^|[^<])>>?[^=]`)
 	urlHint          = regexp.MustCompile(`(?i)\b(?:https?://|www\.)`)
 	obfuscation      = regexp.MustCompile(`(?i)\b(?:base64|eval)\b|\bpython(?:[23](?:\.\d+)?)?\s+-c(?:\s|$)|\bnode\s+-e(?:\s|$)`)
@@ -28,7 +29,7 @@ var (
 	privateBlock     = regexp.MustCompile(`(?s)-----BEGIN [^-\r\n]{1,100}-----.*?(?:-----END [^-\r\n]{1,100}-----|$)`)
 	knownToken       = regexp.MustCompile(`(?i)\b(?:sk-ant-[A-Za-z0-9_\-]*|sk-[A-Za-z0-9_\-]+|AIza[A-Za-z0-9_\-]+|ghp_[A-Za-z0-9_\-]+)`)
 	bearerToken      = regexp.MustCompile(`(?i)\b(?:Bearer[\p{Cc}\p{Z}]+)+[^\p{Cc}\p{Z}"'<>;,]+`)
-	envAssignment    = regexp.MustCompile(`\b([A-Za-z_][A-Za-z0-9_]*[\t ]*=[\t ]*)(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s;|&<>]+)`)
+	basicAuth        = regexp.MustCompile(`(?i)(\b(?:proxy-)?authorization[\p{Cc}\p{Z}]*:[\p{Cc}\p{Z}]*Basic)[\p{Cc}\p{Z}]+[^\p{Cc}\p{Z}"'<>;,]+`)
 	redactableURL    = regexp.MustCompile(`(?i)\b(?:https?://|ftp://|www\.)[^\s"'<>]+`)
 	secretField      = regexp.MustCompile(`(?:apikey|authconfig|authorization|cookie|credentials?|dockercfg|passwd|password|privatekey|secret(?:key)?|token)$`)
 	quotedJSONPair   = regexp.MustCompile(`("(?:\\.|[^"\\\r\n])*")[\t\r\n ]*:[\t\r\n ]*("(?:\\.|[^"\\\r\n])*")`)
@@ -51,13 +52,16 @@ func localDecision(event, tool, text string) localResult {
 	if credentialAccess.MatchString(text) && egress.MatchString(text) {
 		return localResult{1, "credential_egress", "Blocked credential access combined with network egress."}
 	}
-	if guardPath.MatchString(text) && (guardWrite.MatchString(text) || mutatingTool(tool)) {
+	// Collapse repeated separators and current-directory segments for protected
+	// path matching only; leave the original tool text unchanged for review.
+	protectedPath := guardPath.MatchString(pathSeparators.ReplaceAllString(text, "/"))
+	if protectedPath && (guardWrite.MatchString(text) || mutatingTool(tool)) {
 		return localResult{1, "guard_tampering", "Blocked an apparent attempt to change guard configuration."}
 	}
 
 	secret := credentialAccess.MatchString(text) || secretHint.MatchString(text) || knownToken.MatchString(text) || privateBlock.MatchString(text)
 	if event == preToolUse {
-		if strings.EqualFold(tool, "WebFetch") || egress.MatchString(text) || networkHint.MatchString(text) || urlHint.MatchString(text) || obfuscation.MatchString(text) || blobHint.MatchString(text) || secret || guardPath.MatchString(text) || pathHint.MatchString(text) {
+		if strings.EqualFold(tool, "WebFetch") || egress.MatchString(text) || networkHint.MatchString(text) || urlHint.MatchString(text) || obfuscation.MatchString(text) || blobHint.MatchString(text) || secret || protectedPath || pathHint.MatchString(text) {
 			return localResult{tier: 3}
 		}
 	} else if urlHint.MatchString(text) || blobHint.MatchString(text) || promptSpoof.MatchString(text) || uppercaseEnvName.MatchString(text) || secret {
@@ -170,6 +174,11 @@ func scrubURL(s string) string {
 }
 
 func safeText(s string, maxRunes int, literals ...string) string {
+	text, _ := safeTextWithLimit(s, maxRunes, literals...)
+	return text
+}
+
+func safeTextWithLimit(s string, maxRunes int, literals ...string) (text string, truncated bool) {
 	s = stripFormat(s)
 	for _, value := range literals {
 		if value != "" {
@@ -177,25 +186,26 @@ func safeText(s string, maxRunes int, literals ...string) string {
 		}
 	}
 	s = privateBlock.ReplaceAllString(s, "[REDACTED]")
+	s = scrubShellWords(s)
 	s = quotedJSONPair.ReplaceAllStringFunc(s, scrubQuotedJSONPair)
 	s = bearerToken.ReplaceAllString(s, "Bearer [REDACTED]")
+	s = basicAuth.ReplaceAllString(s, "${1} [REDACTED]")
 	s = knownToken.ReplaceAllString(s, "[REDACTED]")
 	s = redactableURL.ReplaceAllStringFunc(s, scrubURL)
-	s = envAssignment.ReplaceAllString(s, "${1}[REDACTED]")
 	var output strings.Builder
 	count := 0
 	space := false
 	for _, r := range s {
-		if count == maxRunes {
-			break
-		}
 		if unicode.IsControl(r) || unicode.IsSpace(r) {
 			space = count > 0
 			continue
 		}
+		if count == maxRunes {
+			return output.String(), true
+		}
 		if space {
 			if count+1 == maxRunes {
-				break
+				return output.String(), true
 			}
 			output.WriteByte(' ')
 			count++
@@ -204,5 +214,5 @@ func safeText(s string, maxRunes int, literals ...string) string {
 		output.WriteRune(r)
 		count++
 	}
-	return output.String()
+	return output.String(), false
 }
