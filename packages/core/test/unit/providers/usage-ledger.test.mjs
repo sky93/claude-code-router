@@ -74,7 +74,7 @@ test("rejects off-origin and malformed endpoints and requests before fetching", 
   let attempts = 0;
   setup(t, async () => { attempts++; });
   for (const endpoint of ["https://other.example/usage", "http://ledger.example/usage", "https://user@ledger.example/usage",
-    origin + "/other", origin + "/usage?query=x", origin + "/usage#anchor"]) {
+    origin + "/other", "/usage", origin + "/usage/my_provider", origin + "/usage?query=x", origin + "/usage#anchor"]) {
     await assert.rejects(run({ endpoint }), /configured HTTPS ledger origin/);
   }
   await assert.rejects(run({ method: "POST", body: {} }), /GET without a body/);
