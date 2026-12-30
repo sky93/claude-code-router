@@ -246,6 +246,10 @@ Field paths use CCR's lightweight JSONPath syntax:
 
 `Insert example` fills an example connector array containing `standard`, `http-json`, `webcontent-json`, `plugin`, and `local-estimate` connectors.
 
+#### Server-side usage ledger
+
+For a usage ledger you operate or trust, set `CCR_USAGE_LEDGER_ORIGIN` to its HTTPS origin and `CCR_USAGE_LEDGER_READ_TOKEN` to its read-only credential in the CCR server environment. Keep the token out of connector JSON. In **Raw connector JSON**, configure an `http-json` connector with `"auth": "usage-ledger"` and the usual response mapping. The endpoint must be an absolute HTTPS URL on the same origin, with no query or fragment. Use `/usage` or `/usage/<slug>`, where the slug can contain only lowercase ASCII letters, digits, and hyphens (`/usage/my_provider` is invalid). CCR sends bodyless GET requests with the credential in `x-ledger-token`, not `Authorization: Bearer`, using the configured upstream proxy policy. It does not forward provider credentials or custom headers, and does not follow redirects. The ledger must return an `application/json` response containing a JSON object (not an array) of no more than 64 KiB. This auth mode cannot be imported from provider links or manifests.
+
 ### Local model usage and pricing
 
 Local compatible services such as llama.cpp also group token usage under the configured provider name. Runtime protocol and credential aliases are normalized to that name. A GGUF filename alias usually has no cloud catalog price. To calculate custom costs, set `inputUsdPerMillionTokens` and `outputUsdPerMillionTokens` in the model metadata's `pricing` object; both are USD per million tokens. Set both to `0` to explicitly record no API charge. Without a configured price, CCR does not infer hardware, electricity, or hosting costs. Existing historical records are not automatically rewritten.

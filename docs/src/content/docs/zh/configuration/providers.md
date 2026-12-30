@@ -246,6 +246,10 @@ OpenCode 导入会同时读取本机认证文件、OpenCode 配置和模型目�
 
 点击 `插入示例` 会填入一个包含 `standard`、`http-json`、`webcontent-json`、`plugin` 和 `local-estimate` 的示例 connector 数组。
 
+#### 服务端用量账本
+
+对于你运营或信任的用量账本，在 CCR 服务端环境中将 `CCR_USAGE_LEDGER_ORIGIN` 设置为账本的 HTTPS 源，并将 `CCR_USAGE_LEDGER_READ_TOKEN` 设置为只读凭据。不要将令牌写入连接器 JSON。在 **原始连接器 JSON** 中配置 `http-json` 连接器，将 `auth` 设置为 `usage-ledger`，并按常规方式配置响应字段映射。端点必须为同源的绝对 HTTPS URL，不得包含查询参数或片段。使用 `/usage` 或 `/usage/<slug>`，其中标识符只能包含小写 ASCII 字母、数字和连字符（`/usage/my_provider` 无效）。CCR 按配置的上游代理策略发送不含请求体的 GET 请求，并在 `x-ledger-token` 请求头中发送凭据，而不是 `Authorization: Bearer`。CCR 不转发供应商凭据或自定义请求头，也不跟随重定向。账本必须返回 `application/json` 响应，响应体应为不超过 64 KiB 的 JSON 对象（不能是数组）。供应商链接和清单不能导入此认证模式。
+
 ### 本地模型的用量与价格
 
 本地兼容服务（如 llama.cpp）也会按配置中的供应商名称汇总 Token 用量。运行时协议/凭据别名会归一为该名称。GGUF 文件别名通常不在云端价格目录中，因此需要在模型元数据的 `pricing` 配置 `inputUsdPerMillionTokens` 和 `outputUsdPerMillionTokens` 才能计算自定义费用；两项均为每百万 Token 的美元价格。设置为 `0` 可明确表示本地推理不计 API 费用。没有价格时不推测机器、电力或托管成本；修复不会自动改写历史记录。

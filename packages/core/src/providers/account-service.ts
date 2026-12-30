@@ -21,6 +21,7 @@ import { pluginService } from "@ccr/core/plugins/service";
 import { getUsageTotalsSince } from "@ccr/core/usage/store";
 import { findProviderPresetByBaseUrl, providerEndpointCanReceiveProviderApiKey } from "@ccr/core/providers/presets/index";
 import { fetchWithSystemProxy } from "@ccr/core/proxy/system-proxy-fetch";
+import { fetchUsageLedger } from "@ccr/core/providers/usage-ledger";
 import { normalizeProviderBaseUrl, providerUrlWithDefaultScheme } from "@ccr/core/providers/url";
 import { fetchProviderAccountWebContentJson } from "@ccr/core/providers/account-webcontent";
 import { isGatewayProviderEnabled } from "@ccr/core/contracts/app";
@@ -1463,7 +1464,7 @@ async function materializeProviderAccountRequest(
 function providerAccountConnectorUsesProviderApiKey(
   connector: ProviderAccountStandardConnectorConfig | ProviderAccountHttpJsonConnectorConfig
 ): boolean {
-  return (connector.auth ?? "provider-api-key") !== "none";
+  return connector.auth !== "none" && connector.auth !== "usage-ledger";
 }
 
 async function localAgentProviderAccountCredential(
@@ -1976,6 +1977,10 @@ async function fetchJson(
   method: "GET" | "POST" = "GET",
   body?: unknown
 ): Promise<unknown> {
+  if (auth === "usage-ledger") {
+    if (method !== "GET" || body !== undefined) throw new Error("Usage ledger requires GET without a body.");
+    return fetchUsageLedger(endpoint);
+  }
   const apiKey = providerApiKey(provider);
   const requestHeaders: Record<string, string> = {
     accept: "application/json",

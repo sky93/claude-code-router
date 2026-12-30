@@ -349,6 +349,11 @@ function normalizeProviderAccountConfig(value: unknown): ProviderAccountConfig |
     : isRecord(connectorsValue)
       ? [{ ...connectorsValue } as ProviderAccountConnectorConfig]
       : undefined;
+  if (connectors?.some((connector) =>
+    (connector.type === "http-json" || connector.type === "standard") && connector.auth === "usage-ledger"
+  )) {
+    throw new Error("Usage ledger authentication must be configured locally.");
+  }
   const refreshIntervalMs = typeof value.refreshIntervalMs === "number" && Number.isFinite(value.refreshIntervalMs)
     ? value.refreshIntervalMs
     : undefined;
