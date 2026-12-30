@@ -49,16 +49,12 @@ type FetchJsonResult = {
   text: string;
 };
 
-type ModelProbeResult = {
-  baseUrl?: string;
-  modelDisplayNames?: Record<string, string>;
-  models: string[];
-  source?: ModelSource;
-};
+type ModelProbeResult = ModelFetchResult & { source?: ModelSource };
 
 type ModelFetchResult = {
   baseUrl?: string;
   modelDisplayNames?: Record<string, string>;
+  modelListFailure?: Pick<GatewayProviderProbeProtocolResult, "endpoint" | "message" | "status">;
   models: string[];
 };
 
@@ -378,7 +374,9 @@ async function resolveGatewayProviderProbe(request: GatewayProviderProbeRequest)
   const models = (mode === "connectivity" || mode === "models") && resolvedModelProbe.models.length > 0
     ? resolvedModelProbe.models
     : typedModels;
-  const protocolResults = await probeProtocols(parsed, request.apiKey, models, protocols, mode, request.providerPlugins ?? []);
+  const protocolResults = await probeProtocols(
+    parsed, request.apiKey, models, protocols, mode, request.providerPlugins ?? [], resolvedModelProbe.modelListFailure
+  );
   const detectedProtocol = parsed.normalizedInputBaseUrl === edenAiBaseUrl && !protocolResults.length
     ? undefined
     : detectProtocol(parsed, protocolResults, resolvedModelProbe.source, protocols);
@@ -624,8 +622,9 @@ async function fetchModelsForSource(
 ): Promise<ModelFetchResult> {
   if (source === "openai") {
     for (const baseUrl of parsed.openaiBaseUrlCandidates) {
+      const endpoint = `${baseUrl}/models`;
       const request = await providerProbeAuthRequest(
-        `${baseUrl}/models`,
+        endpoint,
         {
           headers: {
             ...openAiHeaders(apiKey)
@@ -637,6 +636,13 @@ async function fetchModelsForSource(
         { model: "" }
       );
       const result = await requestJson(request.url, request.init);
+      if (parsed.normalizedInputBaseUrl === edenAiBaseUrl &&
+        (result.status === undefined || result.status < 200 || result.status >= 300)) {
+        return {
+          modelListFailure: { endpoint, message: readResponseMessage(result), status: result.status },
+          models: []
+        };
+      }
       const modelList = parseModelList(result.payload, "openai");
       if (modelList.models.length > 0) {
         return {
@@ -705,7 +711,8 @@ async function probeProtocols(
   models: string[],
   allowedProtocols: GatewayProviderCapabilityProtocol[] = [],
   mode: NonNullable<GatewayProviderProbeRequest["mode"]> = "protocols",
-  providerPlugins: unknown[] = []
+  providerPlugins: unknown[] = [],
+  modelListFailure?: ModelFetchResult["modelListFailure"]
 ): Promise<GatewayProviderProbeProtocolResult[]> {
   const results: GatewayProviderProbeProtocolResult[] = [];
 
@@ -714,13 +721,15 @@ async function probeProtocols(
     // routes without sending inference traffic or claiming a live HTTP status.
     if (parsed.normalizedInputBaseUrl === edenAiBaseUrl) {
       if (!edenAiProtocols.has(protocol)) continue;
-      if (mode !== "connectivity" || !isChatProtocol(protocol)) {
-        results.push({
-          ...endpointsForProtocol(parsed, protocol, undefined)[0],
-          message: "Supported by Eden AI v3 (not tested).",
-          protocol,
-          supported: true
-        });
+      if (mode !== "connectivity") {
+        results.push(modelListFailure
+          ? { ...modelListFailure, protocol, supported: false }
+          : {
+              ...endpointsForProtocol(parsed, protocol, undefined)[0],
+              message: "Supported by Eden AI v3 (not tested).",
+              protocol,
+              supported: true
+            });
         continue;
       }
     }

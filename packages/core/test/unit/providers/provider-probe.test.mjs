@@ -1128,3 +1128,48 @@ test("Eden AI discovery leaves explicit connectivity checks and unrelated hosts 
   assert.equal(requests[0][1].model, "test-model");
   assert.deepEqual(requests[1], ["https://api.edenai.run.example.org/v3/v1/messages", {}]);
 });
+
+test("Eden AI image-only connectivity fails when the image endpoint is unavailable", async (t) => {
+  const baseUrl = "https://api.edenai.run/v3";
+  const protocols = ["openai_image_generations"];
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({}, { status: 503 }));
+  const report = await checkGatewayProviderConnectivity({
+    candidates: [{ baseUrl, protocols, source: "custom" }],
+    forceRefresh: true,
+    models: ["image-model"],
+    protocols
+  });
+
+  assert.deepEqual(fetch.mock.calls.map(({ arguments: [url, init] }) => [init.method, String(url)]), [
+    ["POST", baseUrl + "/images/generations"]
+  ]);
+  assert.deepEqual(report.passed, []);
+  assert.equal(report.failed[0].message, "HTTP 503");
+  assert.equal(report.failed[0].protocols[0].supported, false);
+});
+
+test("Eden AI model refresh reports upstream failures and retries after the failure cache expires", async (t) => {
+  const baseUrl = "https://api.edenai.run/v3";
+  const request = { apiKey: "eden-refresh-test", baseUrl, mode: "models", protocols: ["openai_chat_completions"] };
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const fetch = t.mock.method(globalThis, "fetch", async () => fetch.mock.callCount() === 0
+    ? Response.json({ error: { message: "Temporarily unavailable" } }, { status: 503 })
+    : Response.json({ data: [{ id: "test-model" }] }));
+
+  const failed = await probeGatewayProvider(request);
+  assert.deepEqual(failed.models, []);
+  assert.equal(failed.protocols[0].supported, false);
+  assert.equal(failed.protocols[0].message, "HTTP 503: Temporarily unavailable");
+  assert.equal((await probeGatewayProvider(request)).protocols[0].supported, false);
+  assert.equal(fetch.mock.callCount(), 1);
+
+  now += 11_000;
+  const recovered = await probeGatewayProvider(request);
+  assert.deepEqual(recovered.models, ["test-model"]);
+  assert.equal(recovered.protocols[0].supported, true);
+  assert.deepEqual(fetch.mock.calls.map(({ arguments: [url, init] }) => [init.method, String(url)]), [
+    ["GET", baseUrl + "/models"],
+    ["GET", baseUrl + "/models"]
+  ]);
+});
