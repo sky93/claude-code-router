@@ -1,3 +1,4 @@
+import { previewDesktopManagedBootstrap } from "@ccr/core/agents/claude-app/managed-bootstrap";
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, session, shell, WebContentsView, type OpenDialogOptions, type Rectangle, type SaveDialogOptions } from "electron";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -103,6 +104,7 @@ ipcMain.handle(IPC_CHANNELS.appRenderHtmlPng, async (event, request: AppRenderHt
 ipcMain.handle(IPC_CHANNELS.appGetConfig, () => loadAppConfig());
 ipcMain.handle(IPC_CHANNELS.appGetGuardrailReviewerPrompt, () => guardrailReviewerPrompt);
 ipcMain.handle(IPC_CHANNELS.appTestGuardrailReview, async (_event, request: GuardrailTestRequest) => gatewayService.testGuardrailReview(await loadAppConfig(), request));
+ipcMain.handle(IPC_CHANNELS.appPreviewDesktopBootstrap, async (_event, profileId: string) => previewDesktopManagedBootstrap(await loadAppConfig(), profileId));
 ipcMain.handle(IPC_CHANNELS.appGetOnboardingFinished, () => loadOnboardingFinished());
 ipcMain.handle(IPC_CHANNELS.appGetPendingProviderDeepLinks, () => deepLinkService.consumePendingProviderRequests());
 ipcMain.handle(IPC_CHANNELS.appGetLocalAgentProviderCandidates, () => getLocalAgentProviderCandidates());

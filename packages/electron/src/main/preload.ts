@@ -125,6 +125,8 @@ contextBridge.exposeInMainWorld("ccr", {
   getConfig: () => invoke(IPC_CHANNELS.appGetConfig) as Promise<AppConfig>,
   getGuardrailReviewerPrompt: () => invoke(IPC_CHANNELS.appGetGuardrailReviewerPrompt) as Promise<string>,
   testGuardrailReview: (request: GuardrailTestRequest) => invoke(IPC_CHANNELS.appTestGuardrailReview, request) as Promise<GuardrailReviewResult>,
+  previewDesktopBootstrap: (profileId: string) => invoke(IPC_CHANNELS.appPreviewDesktopBootstrap, profileId) as Promise<Record<string, unknown>>,
+
   getFilePath: (file: File) => webUtils.getPathForFile(file),
   getGatewayStatus: () => invoke(IPC_CHANNELS.appGetGatewayStatus) as Promise<GatewayStatus>,
   getLocalAgentProviderCandidates: () => invoke(IPC_CHANNELS.appGetLocalAgentProviderCandidates) as Promise<LocalAgentProviderCandidate[]>,

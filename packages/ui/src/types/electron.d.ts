@@ -113,6 +113,8 @@ declare global {
       getConfig: () => Promise<AppConfig>;
       getGuardrailReviewerPrompt: () => Promise<string>;
       testGuardrailReview: (request: GuardrailTestRequest) => Promise<GuardrailReviewResult>;
+      previewDesktopBootstrap?: (profileId: string) => Promise<Record<string, unknown>>;
+
       getFilePath?: (file: File) => string;
       getGatewayStatus: () => Promise<GatewayStatus>;
       getLocalAgentProviderCandidates: () => Promise<LocalAgentProviderCandidate[]>;
