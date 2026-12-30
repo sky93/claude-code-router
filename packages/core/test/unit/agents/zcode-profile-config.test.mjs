@@ -7,6 +7,9 @@ import { buildZcodeModelCatalog } from "@ccr/core/agents/zcode/model-catalog.ts"
 import { writeZcodeGatewayConfig } from "@ccr/core/agents/zcode/profile-config.ts";
 import { createDefaultAppConfig } from "@ccr/core/config/default-config.ts";
 
+// Test model attribution and catalog limit selection independently of public snapshots.
+process.env.CCR_MODEL_CATALOG_PATH = path.resolve("packages/core/test/fixtures/model-catalog-compatibility.json");
+
 const fusionModel = "Fusion/catalog-context";
 const knownModel = "Codex API/gpt-5.6-sol";
 const unknownModel = "Codex API/unknown-model";
@@ -94,22 +97,22 @@ test("ZCode model catalog resolves physical models for materialized Fusion selec
   try {
     const config = testConfig(root);
     config.Providers.push({
-      api_base_url: "https://api.deepseek.com",
+      api_base_url: "https://example.test/context/v1",
       modelMetadata: {
-        "deepseek-v4-flash": {
+        "physical-context-model": {
           contextWindow: 128_000,
           maxContextWindow: 128_000
         }
       },
-      models: ["deepseek-v4-flash"],
-      name: "DeepSeek",
+      models: ["physical-context-model"],
+      name: "Fixture",
       type: "openai_responses"
     });
     config.virtualModelProfiles.push(
       {
-        baseModel: { fixedModel: "DeepSeek/deepseek-v4-flash", mode: "fixed" },
+        baseModel: { fixedModel: "Fixture/physical-context-model", mode: "fixed" },
         enabled: true,
-        match: { exactAliases: ["deepseek-context"], prefixes: [], suffixes: [] },
+        match: { exactAliases: ["physical-context"], prefixes: [], suffixes: [] },
         materialization: { enabled: true, includeInGatewayModels: true }
       },
       {
@@ -137,7 +140,8 @@ test("ZCode model catalog resolves physical models for materialized Fusion selec
     );
 
     assert.equal(models[fusionModel].context_window, 1_050_000);
-    assert.equal(models["Fusion/deepseek-context"].context_window, 1_050_000);
+    assert.equal(models["Fixture/physical-context-model"].context_window, 777_123);
+    assert.equal(models["Fusion/physical-context"].context_window, 777_123);
     assert.equal(models["Codex API/fusion-gpt-5.6-sol"].context_window, 1_050_000);
     assert.equal(models["Codex API/gpt-5.6-sol-fusion"].context_window, 1_050_000);
     assert.equal(models["Fusion/dynamic-route"].context_window, 128_000);

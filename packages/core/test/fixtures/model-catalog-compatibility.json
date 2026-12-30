@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 2,
+  "models": [
+    {
+      "id": "fixture/physical-context-model",
+      "model": "physical-context-model",
+      "limits": { "contextTokens": 777123, "inputTokens": 760000 }
+    },
+    {
+      "id": "fixture/router-model",
+      "model": "router-model",
+      "limits": { "contextTokens": 1048576, "outputTokens": 64000 },
+      "sourceRecords": [
+        {
+          "source": "openrouter",
+          "provider": "openrouter",
+          "model": "fixture/router-model",
+          "metadata": { "topProvider": { "context_length": 524288, "max_completion_tokens": 32000 } }
+        },
+        {
+          "source": "litellm",
+          "provider": "openrouter",
+          "model": "openrouter/fixture/router-model"
+        }
+      ]
+    },
+    {
+      "id": "fixture/nvidia-code-model",
+      "model": "nvidia-code-model",
+      "limits": { "contextTokens": 131072, "outputTokens": 4096 },
+      "sourceRecords": [
+        {
+          "source": "models.dev",
+          "provider": "nvidia",
+          "model": "fixture/nvidia-code-model",
+          "providerApi": "https://integrate.api.nvidia.com/v1"
+        }
+      ]
+    }
+  ]
+}
