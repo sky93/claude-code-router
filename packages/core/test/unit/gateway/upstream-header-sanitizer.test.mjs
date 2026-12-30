@@ -1,3 +1,5 @@
+import { createDefaultAppConfig } from "@ccr/core/config/default-config.ts";
+import { compileCoreGatewayConfig } from "@ccr/core/gateway/core-runtime/config-compiler.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -323,4 +325,70 @@ test("gateway sanitizer hook does not forward reverse proxy metadata to provider
     "content-type": "application/json",
     "x-custom-provider-header": "custom-value"
   });
+});
+
+test("Desktop effort uses the target wire protocol without leaking the internal marker", async (t) => {
+  const previous = process.env.CCR_DESKTOP_EFFORT_VARIANTS;
+  process.env.CCR_DESKTOP_EFFORT_VARIANTS = "1";
+  t.after(() => {
+    if (previous === undefined) delete process.env.CCR_DESKTOP_EFFORT_VARIANTS;
+    else process.env.CCR_DESKTOP_EFFORT_VARIANTS = previous;
+  });
+  const config = createDefaultAppConfig();
+  config.Providers = [{
+    name: "Chat", type: "openai_chat_completions", models: ["gpt-6.3-astra", "fallback", "unknown"],
+    modelMetadata: { fallback: { supportedReasoningLevels: [{ effort: "high" }] } }
+  }, {
+    name: "Messages", type: "anthropic_messages", models: ["primary", "backup"],
+    modelMetadata: {
+      primary: { supportedReasoningLevels: [{ effort: "xhigh" }] },
+      backup: { supportedReasoningLevels: [{ effort: "high" }] }
+    }
+  }, {
+    name: "Responses", type: "openai_responses", models: ["gpt-5-mini", "gpt-5"],
+    modelMetadata: {
+      "gpt-5-mini": { supportedReasoningLevels: [{ effort: "xhigh" }] },
+      "gpt-5": { supportedReasoningLevels: [] }
+    }
+  }];
+  const compiled = await compileCoreGatewayConfig(config, "trace", "billing", "auth");
+  const chat = compiled.providers.find(provider => provider.type === "openai_chat_completions");
+  const [hook] = createGatewayPlugin().providerHooks;
+  for (const type of ["openai_responses", "openai_chat_completions"]) {
+    const headers = {"x-ccr-desktop-effort":"xhigh"};
+    const out = hook.transformRequest({
+      request: {headers}, targetProviderConfig: type === "openai_responses" ? {type} : chat,
+      upstreamRequest: {headers, url:"https://example.org", body: type === "openai_responses"
+        ? { model: "gpt-5-mini", reasoning: { summary: "auto", effort: "high" } }
+        : { model: "gpt-6.3-astra", output_config: { effort: "low" } }}
+    }).value;
+    assert.equal(out.headers["x-ccr-desktop-effort"], undefined);
+    assert.equal(out.body.output_config, undefined);
+    if (type === "openai_responses") assert.deepEqual(out.body.reasoning, { summary: "auto", effort: "high" });
+    else assert.equal(out.body.reasoning_effort,"xhigh");
+  }
+  for (const model of ["fallback", "unknown"]) {
+    const headers = { "x-ccr-desktop-effort": "xhigh" };
+    const out = hook.transformRequest({
+      request: { headers }, targetProviderConfig: chat,
+      upstreamRequest: { headers, url: "https://example.org", body: { model, reasoning_effort: "xhigh" } }
+    }).value;
+    assert.equal(out.body.reasoning_effort, undefined, model);
+  }
+
+  const responses = compiled.providers.find(provider => provider.type === "openai_responses");
+  assert.deepEqual(responses.modelMetadata, { "gpt-5-mini": { supportedReasoningLevels: [{ effort: "xhigh" }] } });
+  const messages = compiled.providers.find(provider => provider.type === "anthropic_messages");
+  const headers = { "x-ccr-desktop-effort": "xhigh" };
+  for (const [model, output] of [
+    ["primary", { effort: "xhigh", verbosity: "medium" }],
+    ["backup", { verbosity: "medium" }]
+  ]) {
+    const out = hook.transformRequest({
+      request: { headers }, targetProviderConfig: messages,
+      upstreamRequest: { headers, url: "https://example.org", body: { model, output_config: { effort: "xhigh", verbosity: "medium" } } }
+    }).value;
+    assert.deepEqual(out.body.output_config, output);
+  }
+
 });

@@ -62,6 +62,11 @@ Claude Code picks a model per tier. The **Model** field sets the default. The op
 | Claude Code CLI | CCR gateway model discovery | Use `/model` in the CLI to see and switch models exposed by CCR, including Fusion models. |
 | Claude App | CCR model list | Open Claude App from CCR to use the model list for this profile. |
 
+For deployments that use CCR model discovery with Claude Desktop, the gateway process also supports two optional environment variables:
+
+- `CCR_CLAUDE_DESKTOP_PROVIDER` takes a configured provider name. When the same Claude version is available from several providers, CCR prefers this provider for its native-style Desktop model ID. The remaining routes keep separate reversible IDs.
+- `CCR_DESKTOP_EFFORT_VARIANTS=1` adds model-picker entries for supported reasoning effort levels. Claude models with a known 1M context window also get separate 200K and 1M entries. The selected context is advertised to the client through discovery and bootstrap; it is not a server-side token limit. Ordinary entries still use the effort sent by the client.
+
 ## Open and use
 
 - **CLI:** click the terminal button on the desktop profile card and run the copied command:

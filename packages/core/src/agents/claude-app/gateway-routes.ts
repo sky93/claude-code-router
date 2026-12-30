@@ -10,6 +10,7 @@ export const CLAUDE_APP_ONE_MILLION_CONTEXT_SUFFIX = "[1m]";
 const CLAUDE_APP_ENCODED_ROUTE_PREFIX = "anthropic/claude-ccr-h";
 
 export type ClaudeAppGatewayModelRoute = {
+  contextLimit?: number;
   displayName: string;
   id: string;
   legacyId?: string;
@@ -59,6 +60,9 @@ export function buildClaudeAppGatewayModelRoutes(
   const configuredTargetKeys = new Set(targetModels.map((model) =>
     stripClaudeAppGatewayOneMillionContextSuffix(model).toLowerCase()
   ));
+  const fableAlias = "anthropic/claude-fable-5-2";
+  const fableAliasConfigured = Boolean(modelRegistryForConfig(config).resolve(fableAlias));
+  const desktopIds = claudeDesktopIds(configuredTargetKeys, fableAliasConfigured ? fableAlias : undefined);
   const usedRouteIds = new Set<string>();
   const seenTargets = new Set<string>();
   return targetModels.flatMap((rawTargetModel, index) => {
@@ -70,7 +74,7 @@ export function buildClaudeAppGatewayModelRoutes(
     }
     seenTargets.add(targetKey);
 
-    const routeId = claudeAppGatewayRouteId(targetModel, usedRouteIds, configuredTargetKeys);
+    const routeId = claudeAppGatewayRouteId(targetModel, usedRouteIds, configuredTargetKeys, desktopIds.get(targetModel.toLowerCase()));
     if (!routeId) {
       return [];
     }
@@ -78,6 +82,8 @@ export function buildClaudeAppGatewayModelRoutes(
     const legacyIds = uniqueStrings([
       claudeAppGatewayGeneratedRouteId(rawTargetModel),
       rawTargetModel === targetModel ? "" : claudeAppGatewayGeneratedRouteId(targetModel),
+      targetModel.toLowerCase() === "eden-ai/claude-fable-5-2" && !fableAliasConfigured
+        ? fableAlias : "",
       targetModel
     ]).filter((id) => id.toLowerCase() !== routeId.toLowerCase());
     return [{
@@ -261,13 +267,43 @@ function positiveInteger(value: number | undefined): number | undefined {
     : undefined;
 }
 
+export function claudeDesktopName(target: string): string | undefined {
+  const leaf = target.slice(target.lastIndexOf("/") + 1).toLowerCase();
+  const match = /^(?:(?:us|eu|apac|global)\.)?(?:anthropic\.)?~?(claude-(?:(?:opus|sonnet|haiku|fable)(?:-[0-9]+(?:[.-][0-9]+)*)?|[0-9]+(?:[.-][0-9]+)?-(?:opus|sonnet|haiku))(?:-latest)?)(?:@\d+|-v\d+:\d+)?$/.exec(leaf);
+  if (!match) return undefined;
+  return match[1].replace(/\./g, "-");
+}
+
+// Desktop only attaches the effort picker to an exact catalog ID. Reserve
+// one per version, independent of profile ordering. All other providers
+// keep their reversible IDs and existing sessions continue to decode.
+function claudeDesktopIds(targets: Set<string>, reservedAlias?: string): Map<string, string> {
+  const preferred = process.env.CCR_CLAUDE_DESKTOP_PROVIDER?.trim().toLowerCase();
+  const ids = new Map<string, string>();
+  if (!preferred) return ids;
+  const claimed = new Set<string>();
+  const rank = (target: string) => target.startsWith(preferred + "/") ? 0 : 1;
+  for (const target of [...targets].sort().sort((a, b) => rank(a) - rank(b))) {
+    const name = claudeDesktopName(target);
+    if (!name || name === reservedAlias || claimed.has(name) || targets.has(name)) continue;
+    ids.set(target, name);
+    claimed.add(name);
+  }
+  return ids;
+}
+
 function claudeAppGatewayRouteId(
   model: string,
   usedRouteIds: Set<string>,
-  configuredTargetKeys: Set<string>
+  configuredTargetKeys: Set<string>,
+  desktopId?: string
 ): string | undefined {
   const targetModel = stripClaudeAppGatewayOneMillionContextSuffix(model);
-  const candidates = [claudeAppGatewayNativeRouteId(targetModel), claudeAppGatewayEncodedRouteId(targetModel)];
+  const candidates = [
+    desktopId,
+    claudeAppGatewayNativeRouteId(targetModel),
+    claudeAppGatewayEncodedRouteId(targetModel)
+  ];
 
   for (const candidate of candidates) {
     const claimed = claimClaudeAppGatewayRouteId(candidate, usedRouteIds, configuredTargetKeys, targetModel);

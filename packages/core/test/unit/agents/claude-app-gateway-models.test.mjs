@@ -13,6 +13,7 @@ import {
   shouldServeClaudeCliBootstrapResponse,
   shouldServeGatewayModelsResponse
 } from "@ccr/core/gateway/features/model-discovery.ts";
+import { parseJsonObjectCached } from "@ccr/core/gateway/http/body.ts";
 import { profileApiKeyId } from "@ccr/core/profiles/api-key.ts";
 import { ModelRegistry } from "@ccr/core/routing/model-registry.ts";
 
@@ -855,4 +856,171 @@ test("discovery reserves configured labels when numbering duplicates", () => {
     "P/second": "P/A A #3",
     "P/third": "P/A A #1"
   });
+});
+
+test("Eden Fable exposes native Desktop IDs and preserves selected effort and old sessions", (t) => {
+  const previous = process.env.CCR_CLAUDE_DESKTOP_PROVIDER;
+  process.env.CCR_CLAUDE_DESKTOP_PROVIDER = "Eden-AI";
+  t.after(() => {
+    if (previous === undefined) delete process.env.CCR_CLAUDE_DESKTOP_PROVIDER;
+    else process.env.CCR_CLAUDE_DESKTOP_PROVIDER = previous;
+  });
+  const config = createConfig({ providers: [
+    { name: "Other", models: ["claude-fable-5-2"] },
+    { name: "Eden-AI", models: ["claude-fable-5.1", "claude-fable-5-2", "claude-fable-5"] }
+  ] });
+  assertPublishedRoutesResolveUniquely(config);
+  const models = createClaudeModelsResponse(config).data;
+  for (const name of ["claude-fable-5.1", "claude-fable-5-2", "claude-fable-5"]) {
+    const target = "Eden-AI/" + name;
+    const id = name === "claude-fable-5-2" ? "anthropic/" + name : name.replace(".", "-");
+    const desktopId = buildClaudeAppGatewayModelRoutes(config).find(route => route.targetModel === target).id;
+    assert.equal(models.find(m => m.id === desktopId)?.capabilities.effort.supported, true);
+    const legacy = "anthropic/claude-ccr-h" + Buffer.from(target).toString("hex");
+    for (const model of [desktopId, id, id + "[1m]", legacy + "[1m]"]) {
+      const input = { model, output_config: { effort: "high" }, messages: [] };
+      const result = prepareClaudeAppDiscoveredModelRequest(config, "POST", "/v1/messages", Buffer.from(JSON.stringify(input)));
+      assert.deepEqual(JSON.parse(result.body), { ...input, model: target });
+    }
+  }
+});
+
+test("Eden Fable leaves an existing Anthropic route intact", (t) => {
+  const previous = process.env.CCR_CLAUDE_DESKTOP_PROVIDER;
+  process.env.CCR_CLAUDE_DESKTOP_PROVIDER = "Eden-AI";
+  t.after(() => {
+    if (previous === undefined) delete process.env.CCR_CLAUDE_DESKTOP_PROVIDER;
+    else process.env.CCR_CLAUDE_DESKTOP_PROVIDER = previous;
+  });
+  const config = createConfig({ providers: [
+    { name: "Eden-AI", models: ["claude-fable-5.1"] },
+    { name: "anthropic", models: ["claude-fable-5-1"] }
+  ] });
+  assertPublishedRoutesResolveUniquely(config);
+  assert.equal(resolveClaudeAppGatewayRouteModel("anthropic/claude-fable-5-1", config), "anthropic/claude-fable-5-1");
+});
+
+test("Eden Fable leaves a configured Anthropic provider ID intact", (t) => {
+  const previous = process.env.CCR_CLAUDE_DESKTOP_PROVIDER;
+  t.after(() => {
+    if (previous === undefined) delete process.env.CCR_CLAUDE_DESKTOP_PROVIDER;
+    else process.env.CCR_CLAUDE_DESKTOP_PROVIDER = previous;
+  });
+  const model = "anthropic/claude-fable-5-2";
+  const config = createConfig({ providers: [
+    { name: "Eden-AI", models: ["claude-fable-5-2"] },
+    { name: "Official", id: "anthropic", models: ["claude-fable-5-2"] }
+  ] });
+  for (const preferred of [undefined, "Eden-AI"]) {
+    if (preferred === undefined) delete process.env.CCR_CLAUDE_DESKTOP_PROVIDER;
+    else process.env.CCR_CLAUDE_DESKTOP_PROVIDER = preferred;
+    assert.equal(prepareClaudeAppDiscoveredModelRequest(
+      config, "POST", "/v1/messages", Buffer.from(JSON.stringify({ model }))
+    ), undefined);
+  }
+});
+
+test("Desktop variants preserve providers and explicit levels and keep the default request untouched", t => {
+  const prev = process.env.CCR_DESKTOP_EFFORT_VARIANTS;
+  process.env.CCR_DESKTOP_EFFORT_VARIANTS = "1";
+  t.after(() => {
+    if (prev === undefined) delete process.env.CCR_DESKTOP_EFFORT_VARIANTS;
+    else process.env.CCR_DESKTOP_EFFORT_VARIANTS = prev;
+  });
+  const config = createConfig({ providers: ["Eden-AI", "Other"].map(name => ({
+    name, models: ["gpt-6.3-astra", "custom", "no-effort"],
+    modelMetadata: {custom: { supportedReasoningLevels: [{effort:"high"}] }, "no-effort": { supportedReasoningLevels: [] }}
+  })) });
+  const data = createClaudeCodeModelsResponse(config).data;
+  const variants = data.filter(m => m.id.includes("claude-ccr-e-"));
+  assert.equal(variants.length, 10);
+  assert.equal(new Set(data.map(m => m.id)).size, data.length);
+  for (const m of variants) {
+    const req = {model: m.id, output_config: { effort: "low", verbosity: "medium" }, messages: []};
+    const out = prepareClaudeAppDiscoveredModelRequest(config, "POST", "/v1/messages", Buffer.from(JSON.stringify(req)));
+    const body = JSON.parse(out.body);
+    assert.equal(body.output_config.verbosity, "medium");
+    assert.ok(m.display_name.startsWith(body.model.split("/")[0] + "/"));
+    assert.equal(body.output_config.effort, m.id.match(/-e-([a-z]+)-h/)[1]);
+    assert.equal(out.effort, body.output_config.effort);
+    if (body.model.endsWith("/custom")) assert.equal(out.effort,"high");
+  }
+  const base = data[0];
+  const normal = prepareClaudeAppDiscoveredModelRequest(config,"POST","/v1/messages",Buffer.from(JSON.stringify({model:base.id})));
+  assert.equal(normal.effort, undefined);
+  assert.equal(JSON.parse(normal.body).output_config, undefined);
+  const allowed = createConfig({ profileModel: "Eden-AI/custom", providers: config.Providers });
+  const [profile] = allowed.profile.profiles;
+  profile.availableModels = ["Eden-AI/custom"];
+  const body = Buffer.from(JSON.stringify({ model: variants.find(m => m.display_name.startsWith("Other/")).id }));
+  assert.equal(prepareClaudeAppDiscoveredModelRequest(allowed, "POST", "/v1/messages", body, { profile }), undefined);
+  assert.ok(createClaudeCliBootstrapResponse(allowed, { id: profileApiKeyId(profile) })
+    .additional_model_options.every(model => !model.display_name.startsWith("Other/")));
+});
+
+test("Responses variants exclude unsupported levels and override competing effort fields", (t) => {
+  const previous = process.env.CCR_DESKTOP_EFFORT_VARIANTS;
+  process.env.CCR_DESKTOP_EFFORT_VARIANTS = "1";
+  t.after(() => {
+    if (previous === undefined) delete process.env.CCR_DESKTOP_EFFORT_VARIANTS;
+    else process.env.CCR_DESKTOP_EFFORT_VARIANTS = previous;
+  });
+  const config = createConfig({ providers: [{
+    name: "P",
+    capabilities: [{ type: "anthropic_messages", baseUrl: "https://example.test/anthropic" },
+      { type: "openai_responses", baseUrl: "https://example.test/v1" }],
+    models: ["gpt-5-mini"],
+    modelMetadata: { "gpt-5-mini": { supportedReasoningLevels: [{ effort: "xhigh" }, { effort: "ultra" }] } }
+  }] });
+  const data = createClaudeCodeModelsResponse(config).data;
+  const variant = data.find(model => model.id.includes("-e-xhigh-"));
+  assert.ok(variant);
+  assert.ok(!data.some(model => model.id.includes("-e-ultra-")));
+  const request = { model: variant.id, reasoning: { summary: "auto", effort: "low" }, reasoning_effort: "medium" };
+  const prepare = (body) => prepareClaudeAppDiscoveredModelRequest(config, "POST", "/v1/messages", Buffer.from(JSON.stringify(body)));
+  const originalBody = Buffer.from(JSON.stringify(request));
+  parseJsonObjectCached(originalBody);
+  const body = JSON.parse(prepareClaudeAppDiscoveredModelRequest(config, "POST", "/v1/messages", originalBody).body);
+  assert.deepEqual(parseJsonObjectCached(originalBody), JSON.parse(originalBody.toString("utf8")));
+  assert.deepEqual(body.reasoning, { summary: "auto" });
+  assert.equal(body.reasoning_effort, undefined);
+  assert.equal(body.output_config.effort, "xhigh");
+  assert.equal(prepare({ ...request, model: variant.id.replace("-e-xhigh-", "-e-ultra-") }), undefined);
+  const ordinary = JSON.parse(prepare({ ...request, model: data.find(model => !model.id.includes("-e-")).id }).body);
+  assert.deepEqual(ordinary.reasoning, request.reasoning);
+  assert.equal(ordinary.reasoning_effort, "medium");
+});
+
+test("Opus context and effort stay independent across provider aliases and bootstrap windows", t => {
+  const settings = { CCR_DESKTOP_EFFORT_VARIANTS: "1", CCR_CLAUDE_DESKTOP_PROVIDER: "Eden-AI" };
+  for (const [name,value] of Object.entries(settings)) {
+    const old = process.env[name];
+    process.env[name] = value;
+    t.after(() => { if (old === undefined) delete process.env[name]; else process.env[name] = old; });
+  }
+  const providers = ["Eden-AI","Wallgold API Console"].map((name,i) => {
+    const model = i ? "claude-opus-5-5" : "claude-opus-5.5";
+    return {name, models:[model], modelMetadata:{[model]:{contextWindow:1000000}}};
+  });
+  const config = createConfig({providers});
+  const data = createClaudeCodeModelsResponse(config).data;
+  const windows = createClaudeCliBootstrapResponse(config).auto_compact_windows;
+  assert.ok(data.some(m => m.id==="claude-opus-5-5[1m]"));
+  const variants = data.filter(m => m.id.includes("ccr-e-"));
+  assert.equal(variants.length,24);
+  assert.equal(new Set(data.map(m=>m.id)).size,26);
+  for (const m of variants) {
+    const p = providers.find(item=>m.display_name.startsWith(item.name+"/"));
+    const small = m.display_name.includes("200K");
+    assert.equal(m.max_input_tokens,small ? 200000 : 1000000);
+    assert.equal(m.capabilities.context_window.supports_1m_context,!small);
+    assert.equal(windows[m.id],m.max_input_tokens);
+    assert.equal(m.id.endsWith("[1m]"),!small);
+    const input = {model:m.id,messages:[]};
+    const out = prepareClaudeAppDiscoveredModelRequest(createConfig({providers:[...providers].reverse()}),"POST","/v1/messages",Buffer.from(JSON.stringify(input)));
+    const body = JSON.parse(out.body);
+    assert.equal(body.model,p.name+"/"+p.models[0]);
+    const choice = m.id.match(/ccr-e-([a-z]+)/)[1];
+    assert.equal(body.output_config?.effort,choice==="auto"?undefined:choice);
+  }
 });

@@ -1042,4 +1042,81 @@ test("#1923 the core route preserves the host's eligible credential order and ex
       request: { method: "POST", url: "/v1/chat/completions", headers: { "x-target-providers": eligible.join(",") } } });
     assert.deepEqual(result.targetProviders.map(target => target.providerName), eligible);
   }
+  const resolvePinned = (eligible) => resolver.resolve({
+    requestBody: { model: `${second}/model`, messages: [] },
+    request: { method: "POST", url: "/v1/chat/completions", headers: { "x-target-providers": eligible.join(",") } }
+  });
+  assert.equal(resolvePinned([first, second]).targetProviderName, second);
+  assert.deepEqual(resolvePinned([first, second]).targetProviders, [{ providerName: second }]);
+  assert.throws(() => resolvePinned([first]), /pinned credential is not eligible/);
+
+});
+
+test("Desktop protocol switches keep the host's credential order and exclusions", async () => {
+  const config = createDefaultAppConfig();
+  config.Providers = [{
+    id: "pool",
+    name: "Pool",
+    models: ["gpt-6.3-astra"],
+    capabilities: [
+      { type: "anthropic_messages", baseUrl: "https://example.test/anthropic" },
+      { type: "openai_responses", baseUrl: "https://example.test/v1" }
+    ],
+    credentials: ["excluded", "second", "third"].map((id, priority) => ({ id, priority, apiKey: id }))
+  }];
+  const plugin = await createGatewayPlugin({ plugin: { config: { appConfig: config } } });
+  const resolver = plugin.routeResolvers.find(item => item.key === ccrRouterRouteResolverKey);
+  const resolve = (ids) => resolver.resolve({
+    requestBody: { model: "Pool/gpt-6.3-astra", messages: [] },
+    request: {
+      method: "POST", url: "/v1/messages",
+      headers: {
+        "x-ccr-desktop-effort": "high",
+        "x-target-providers": ids.map(id => `pool::anthropic_messages::cred:${id}`).join(",")
+      }
+    }
+  });
+  const result = resolve(["third", "second"]);
+  assert.deepEqual(result.targetProviders.map(target => target.providerName), [
+    "pool::openai_responses::cred:third", "pool::openai_responses::cred:second"
+  ]);
+  assert.equal(result.targetProviderName, "pool::openai_responses::cred:third");
+  assert.throws(() => resolve(["removed"]), /No host-selected credentials/);
+});
+
+test("CCR count tokens authorizes effort variants against their profile target", async (t) => {
+  const previous = process.env.CCR_DESKTOP_EFFORT_VARIANTS;
+  process.env.CCR_DESKTOP_EFFORT_VARIANTS = "1";
+  t.after(() => {
+    if (previous === undefined) delete process.env.CCR_DESKTOP_EFFORT_VARIANTS;
+    else process.env.CCR_DESKTOP_EFFORT_VARIANTS = previous;
+  });
+  const config = createDefaultAppConfig();
+  config.Providers = [{
+    name: "P", type: "openai_responses", models: ["custom", "other"],
+    modelMetadata: Object.fromEntries(["custom", "other"].map(model =>
+      [model, { supportedReasoningLevels: [{ effort: "high" }] }]
+    ))
+  }];
+  config.APIKEYS = [{ createdAt: new Date(0).toISOString(), id: "profile:limited", key: "client-key" }];
+  config.profile.profiles = [{
+    ...config.profile.profiles[0], availableModels: ["P/custom"],
+    enabled: true, id: "limited", model: "P/custom", name: "Limited"
+  }];
+  const plugin = await createGatewayPlugin({ plugin: { config: { appConfig: config } } });
+  const route = plugin.httpRoutes.find(item => item.path === "/v1/messages/count_tokens");
+  const count = (model, reply = createReply()) => route.handler({
+    request: {
+      body: { model, messages: [{ role: "user", content: "Hello" }] },
+      headers: { authorization: "Bearer client-key" }
+    },
+    reply
+  });
+  const variant = name => `anthropic/claude-ccr-e-high-h${Buffer.from(`P/${name}`).toString("hex")}`;
+  assert.deepEqual(await count(variant("custom")), await count("P/custom"));
+  for (const [model, status] of [[variant("other"), 403], ["anthropic/claude-ccr-e-high-hzzz", 400]]) {
+    const reply = createReply();
+    await count(model, reply);
+    assert.equal(reply.statusCode, status);
+  }
 });

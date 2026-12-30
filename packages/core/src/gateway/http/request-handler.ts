@@ -11,7 +11,7 @@ import { LEGACY_GROK_MEDIA_MCP_PATH, MEDIA_TOOLS_MCP_PATH } from "@ccr/core/mcp/
 import { BROWSER_AUTOMATION_MCP_PATH, browserAutomationMcpEnabled } from "@ccr/core/mcp/toolhub-config";
 import { pluginService } from "@ccr/core/plugins/service";
 import { ClaudeCodeRouterPlugin } from "@ccr/core/gateway/claude-code-router-plugin";
-import { createClaudeCliBootstrapResponse, shouldServeClaudeCliBootstrapResponse } from "@ccr/core/gateway/features/model-discovery";
+import { createClaudeCliBootstrapResponse, resolveClaudeAppCountTokensModel, shouldServeClaudeCliBootstrapResponse } from "@ccr/core/gateway/features/model-discovery";
 import {
   contextArchiveConfigForApiKey,
   handleContextArchiveMcpRequest,
@@ -298,7 +298,14 @@ export class GatewayHttpRequestHandler {
         const body = parseJsonObject(requestBody);
         const requestedModel = requestLogRequestedModel(requestBody, path);
         const profile = profileForApiKey(this.config, authorization.apiKey);
-        if (requestedModel && !isModelAllowedForProfile(this.config, profile, requestedModel)) {
+        const modelForAuthorization = requestedModel
+          ? resolveClaudeAppCountTokensModel(this.config, requestedModel, profile)
+          : undefined;
+        if (requestedModel && !modelForAuthorization) {
+          sendJson(response, 400, { error: { message: "Unavailable model effort variant" } });
+          return;
+        }
+        if (modelForAuthorization && !isModelAllowedForProfile(this.config, profile, modelForAuthorization)) {
           sendJson(response, 403, {
             error: {
               code: "profile_model_not_allowed",

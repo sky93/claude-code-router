@@ -16,6 +16,7 @@ import {
   normalizeDeepSeekCacheUsage,
   normalizeDeepSeekCacheUsageStream
 } from "@ccr/core/gateway/features/opencode-cache-usage";
+import { isRecord } from "@ccr/core/gateway/internal/value";
 import { sdkCompatibleTokenHeaderNames } from "@ccr/core/gateway/internal/shared";
 
 type UpstreamRequest = {
@@ -39,6 +40,7 @@ type ProviderPluginRequestInput = {
     apikey?: string;
     baseurl?: string;
     type?: string;
+    modelMetadata?: Record<string, { supportedReasoningLevels?: Array<{ effort: string }> }>;
   };
   upstreamRequest: UpstreamRequest;
 };
@@ -288,6 +290,40 @@ function joinUrlPath(base: string, remainder: string): string {
   return `${base}/${normalizedRemainder}`;
 }
 
+// Apply the selected variant after protocol conversion. The internal header
+// is stripped at this boundary and is never forwarded to the provider.
+function withDesktopEffort(input: ProviderPluginRequestInput): unknown {
+  const value = input.request?.headers?.["x-ccr-desktop-effort"];
+  const effort = typeof value === "string" ? value : undefined;
+  const body = input.upstreamRequest.body;
+  if (!effort || !/^(minimal|low|medium|high|xhigh|max|ultra)$/.test(effort) ||
+      !body || typeof body !== "object" || Array.isArray(body) || Buffer.isBuffer(body)) return body;
+  // The Responses adapter already translates output_config.effort using
+  // the current target's supported levels, including on fallback attempts.
+  const target = input.targetProviderConfig;
+  if (target?.type !== "openai_chat_completions" && target?.type !== "anthropic_messages") return body;
+  const next = { ...body } as Record<string, unknown>;
+  const model = typeof next.model === "string" ? next.model.trim().toLowerCase() : undefined;
+  const metadata = Object.entries(target.modelMetadata ?? {}).find(([id]) =>
+    id.trim().toLowerCase() === model
+  )?.[1];
+  const supported = metadata?.supportedReasoningLevels?.some((level) => level.effort === effort);
+  if (target.type === "anthropic_messages") {
+    if (supported || !isRecord(next.output_config)) return body;
+    const output = { ...next.output_config };
+    delete output.effort;
+    if (Object.keys(output).length) next.output_config = output;
+    else delete next.output_config;
+    return next;
+  }
+  delete next.output_config;
+  delete next.thinking;
+  delete next.reasoning;
+  if (supported) next.reasoning_effort = effort;
+  else delete next.reasoning_effort;
+  return next;
+}
+
 export function createGatewayPlugin() {
   return {
     providerHooks: [{
@@ -295,6 +331,7 @@ export function createGatewayPlugin() {
       transformRequest(input: ProviderPluginRequestInput) {
         const upstreamRequest = {
           ...input.upstreamRequest,
+          body: withDesktopEffort(input),
           headers: mergeUpstreamProviderHeaders(input.request?.headers, input.upstreamRequest.headers),
           url: rewriteUpstreamProviderUrl(input.upstreamRequest.url, input.targetProviderConfig, input.config)
         };

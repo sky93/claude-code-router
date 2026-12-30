@@ -110,7 +110,9 @@ function modelKeys(
   }
   const registry = config ? modelRegistryForConfig(config) : undefined;
   const rawModelIsConfigured = Boolean(registry?.resolve(normalized));
-  const claudeAppTarget = resolveClaudeRoute(normalized);
+  // Configured selectors keep their registry identity even when Desktop
+  // discovery offers the same spelling for another provider.
+  const claudeAppTarget = rawModelIsConfigured ? undefined : resolveClaudeRoute(normalized);
   const seeds = uniqueModels([
     ...modelKeySeeds(normalized, { includeDiscoveryAliases: !rawModelIsConfigured }),
     ...(claudeAppTarget ? [claudeAppTarget] : [])

@@ -73,6 +73,14 @@ async function run(providerFactory, probes, options = {}) {
       res.end(JSON.stringify({ id: "msg_test", type: "message", role: "assistant", model: body.model,
         content: body.safeguards ? [{ type: "tool_use", id: "toolu_guard_test_123", name: "t", input: {} }] : [{ type: "text", text: "ok" }],
         ...(body.safeguards ? { safeguard_results: { synthetic_verdict: "allow", tool_use_id: "toolu_guard_test_123" } } : {}), stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 } }));
+    } else if (req.url.endsWith("/responses")) {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({
+        id: "resp_test", object: "response", status: "completed", model: body.model,
+        output: [{ id: "msg_test", type: "message", role: "assistant", status: "completed",
+          content: [{ type: "output_text", text: "ok", annotations: [] }] }],
+        usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 }
+      }));
     } else if (body.stream) {
       res.writeHead(200, { "content-type": "text/event-stream" });
       res.end(`data: ${JSON.stringify({ ...successResponse(body), object: "chat.completion.chunk",
@@ -293,4 +301,26 @@ test("#1917 virtual-model streams preserve a terminal upstream error", { skip: !
       baseModel: { mode: "fixed", fixedModel: "virtual-provider/pool-model" }, tools: [],
       execution: { mode: "tool_loop", maxTurns: 2, maxToolCalls: 2, clientToolsPolicy: "passthrough", streamMode: "optimistic" },
       materialization: { enabled: true, includeInGatewayModels: true } }] });
+});
+
+test("Desktop Responses variants reach the wire at their configured effort", { timeout: 30000 }, async (t) => {
+  const previous = process.env.CCR_DESKTOP_EFFORT_VARIANTS;
+  process.env.CCR_DESKTOP_EFFORT_VARIANTS = "1";
+  t.after(() => {
+    if (previous === undefined) delete process.env.CCR_DESKTOP_EFFORT_VARIANTS;
+    else process.env.CCR_DESKTOP_EFFORT_VARIANTS = previous;
+  });
+  const variant = `anthropic/claude-ccr-e-xhigh-h${Buffer.from("resp/gpt-5-mini").toString("hex")}`;
+  const request = probe(variant, undefined, "/v1/messages");
+  request.body.reasoning = { effort: "low", summary: "auto" };
+  request.body.reasoning_effort = "medium";
+  request.expectedUpstreamModel = "gpt-5-mini";
+  request.assertResponse = (_, attempts) => {
+    assert.equal(attempts[0].path, "/v1/responses");
+    assert.deepEqual(attempts[0].body.reasoning, { effort: "xhigh", summary: "auto" });
+  };
+  await run(url => [{ name: "resp", id: "resp", type: "openai_responses", api_base_url: `${url}/v1`,
+    api_key: "test", models: ["gpt-5-mini"],
+    modelMetadata: { "gpt-5-mini": { supportedReasoningLevels: [{ effort: "xhigh" }] } }
+  }], [request]);
 });

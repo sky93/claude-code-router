@@ -11,12 +11,12 @@ import { normalizeRouteSelector, providerRuntimeId } from "@ccr/core/routing/mod
 import { isRecord, stringListValue, stringValue } from "@ccr/core/gateway/internal/value";
 import { fusionBuiltinToolArtifacts, fusionToolFallbackMcpServer, normalizeFusionWebSearchProfileToolName, toolHubMcpServer, withCodexCompatibleVirtualModelProfiles, withFusionVirtualModelAliases, withFusionVisionToolInstructions, withFusionWebSearchToolInstructions } from "@ccr/core/mcp/fusion-config";
 import { mediaToolsMcpServer } from "@ccr/core/mcp/grok-media-config";
-import { resolveGatewayPublicModelId } from "@ccr/core/gateway/features/model-discovery";
+import { desktopEfforts, resolveGatewayPublicModelId } from "@ccr/core/gateway/features/model-discovery";
 import { activeProviderCredentials, inferProtocol, normalizedProviderCapabilities, normalizeProviderProtocol, providerCapabilityForClientProtocol, providerCapabilityInternalName, providerCapabilityNameMatches, providerCredentialInternalName, providerProtocolForClientProtocol, sortProviderCredentialsForConfig, toCoreGatewayProviders } from "@ccr/core/providers/runtime-topology";
 import { buildRawTraceConfig } from "@ccr/core/observability/raw-trace-sync";
 import { endpoint, gatewayRuntimeSupportsRouterPlugin, resolveLocalAgentAuthProviderHookEntry, resolveRouterPluginEntry, resolveUndiciProxyAgentModule, resolveUpstreamHeaderSanitizerEntry, writeGatewayProxyPreloadFile } from "@ccr/core/gateway/core-runtime/supervisor";
 import { billingUsageSyncHeader, billingUsageSyncPath, claudeCodeOauthBetaHeader, claudeCodeOauthRequiredBeta, coreGatewayAuthHeader, coreGatewayAuthTokenEnv } from "@ccr/core/gateway/internal/shared";
-import type { BrowserWebSearchMcpIntegration, CoreGatewayProvider } from "@ccr/core/gateway/internal/shared";
+import type { BrowserWebSearchMcpIntegration } from "@ccr/core/gateway/internal/shared";
 import { uniqueStrings } from "@ccr/core/gateway/internal/collections";
 import { isLocalClaudeCodeOauthProviderPlugin, mergeAnthropicBetaValues } from "@ccr/core/providers/oauth-plugin";
 import { isLocalAgentOauthProviderPlugin } from "@ccr/core/gateway/core-runtime/local-agent-auth-provider-hook";
@@ -99,8 +99,24 @@ export async function compileCoreGatewayConfig(
   );
   const providers = [
     ...enabledProviders
-      .flatMap((provider) => toCoreGatewayProviders(withCodexOauthProviderBaseUrl(provider, codexOauthProviderNames)))
-      .filter((provider): provider is CoreGatewayProvider => Boolean(provider)),
+      .flatMap((provider) => {
+        const runtimeProviders = toCoreGatewayProviders(withCodexOauthProviderBaseUrl(provider, codexOauthProviderNames));
+        if (process.env.CCR_DESKTOP_EFFORT_VARIANTS !== "1") return runtimeProviders;
+        const metadataByProtocol = new Map<string, Record<string, { supportedReasoningLevels: { effort: string }[] }>>();
+        return runtimeProviders.map((target) => {
+          if (target.type !== "openai_chat_completions" && target.type !== "openai_responses" &&
+              target.type !== "anthropic_messages") return target;
+          let modelMetadata = metadataByProtocol.get(target.type);
+          if (!modelMetadata) {
+            modelMetadata = Object.fromEntries(provider.models.flatMap((model) => {
+              const efforts = desktopEfforts(config, `${provider.name}/${model}`, target.type);
+              return efforts.length ? [[model, { supportedReasoningLevels: efforts.map((effort) => ({ effort })) }]] : [];
+            }));
+            metadataByProtocol.set(target.type, modelMetadata);
+          }
+          return Object.keys(modelMetadata).length ? { ...target, modelMetadata } : target;
+        });
+      }),
     ...builtinToolArtifacts.providers
   ];
   const routerPlugin = routerPluginConfig(config, options, coreAuthToken);
