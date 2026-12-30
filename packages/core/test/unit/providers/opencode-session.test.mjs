@@ -28,6 +28,7 @@ test("#1754/#1780 official opencode-go requests forward Claude session headers",
     upstreamRequest
   }).value;
   assert.equal(codeSession.headers["x-opencode-session"], "claude-code-session");
+  assert.equal(new Headers(codeSession.headers).get("x-claude-code-session-id"), "claude-code-session");
 
   const legacySession = hook.transformRequest({
     request: { id: "request-2", headers: { "X-Claude-Session-ID": "legacy-session" } },
@@ -159,14 +160,15 @@ test("OpenCode Go session injection is scoped to the official Go endpoint", () =
   assert.equal(clientSession.headers["x-opencode-session"], "client-session");
 });
 
-test("invalid OpenCode session headers fall back without breaking inference", () => {
+test("invalid session headers fall back and leave a valid outbound header map", () => {
   const [hook] = createGatewayPlugin().providerHooks;
   for (const bad of ["synthetic\nline", "会话", "a".repeat(201)]) {
     const result = hook.transformRequest({
-      request: { id: "fixture", headers: { "x-opencode-session": bad, "x-claude-code-session-id": bad } },
+      request: { id: "fixture", headers: { "x-opencode-session": bad, "x-claude-code-session-id": bad, "x-claude-session-id": bad } },
       upstreamRequest: { body: {}, headers: { "x-opencode-session": bad }, url: "https://opencode.ai/zen/go/v1/chat/completions" }
     });
     assert.match(result.value.headers["x-opencode-session"], /^ses_[a-f0-9]{32}$/);
+    assert.doesNotThrow(() => new Headers(result.value.headers));
   }
 });
 

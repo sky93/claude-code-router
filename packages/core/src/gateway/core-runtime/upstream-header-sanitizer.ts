@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { validateHeaderValue } from "node:http";
 import { CODEX_NATIVE_IMAGE_GENERATION_HEADER, CODEX_NATIVE_IMAGE_GENERATION_MARKER } from "@ccr/core/contracts/app";
 import { applyMetaTokenFloor } from "@ccr/core/gateway/core-runtime/meta-token-floor";
 import {
@@ -300,6 +301,16 @@ export function createGatewayPlugin() {
         const apiKey = input.targetProviderConfig?.apikey?.trim();
         if (isOfficialOpenCodeGoUrl(upstreamRequest.url)) {
           upstreamRequest.headers["x-opencode-session"] = openCodeSessionId(input, upstreamRequest.headers["x-opencode-session"]);
+          // Adapters can synthesize Claude session headers that cannot be sent over HTTP.
+          for (const name of ["x-claude-code-session-id", "x-claude-session-id"]) {
+            const value = upstreamRequest.headers[name];
+            if (value === undefined) continue;
+            try {
+              validateHeaderValue(name, value);
+            } catch {
+              delete upstreamRequest.headers[name];
+            }
+          }
         }
         if (apiKey?.startsWith("AIza") && /^gemini(?:_|$)/.test(input.targetProviderConfig?.type ?? "")) {
           try {
