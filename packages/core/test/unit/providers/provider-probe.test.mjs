@@ -16,6 +16,10 @@ import {
   probeGatewayProviderCandidates
 } from "@ccr/core/providers/probe.ts";
 
+// Provider discovery must retain published metadata without depending on one
+// particular model staying in the live NVIDIA catalog.
+process.env.CCR_MODEL_CATALOG_PATH = path.resolve("packages/core/test/fixtures/model-catalog-compatibility.json");
+
 test("#1778 Gemini probe does not present an AI Studio API key as an OAuth bearer token", async (t) => {
   const previousFetch = globalThis.fetch;
   const requests = [];
@@ -101,8 +105,8 @@ test("NVIDIA probe never requests or persists the Responses protocol", async (t)
   );
   assert.equal(probe.detectedProtocol, "openai_chat_completions");
   assert.equal(
-    probe.catalogModelMetadata?.["qwen/qwen2.5-coder-32b-instruct"]?.contextWindow,
-    131072
+    probe.catalogModelMetadata?.["fixture/nvidia-code-model"]?.contextWindow,
+    131_072
   );
 });
 
