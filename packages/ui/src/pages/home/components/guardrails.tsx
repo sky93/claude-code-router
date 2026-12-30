@@ -62,7 +62,7 @@ export function GuardrailsView({ config, gatewayStatus, openApiKeys, save }: {
     let active = true;
     const api = window.ccr;
     if (!api?.getGuardrailReviewerPrompt) {
-      setPromptError("The running CCR build does not expose the locked prompt.");
+      setPromptError(t("The running CCR build does not expose the locked prompt."));
     } else {
       setPromptError("");
       void api.getGuardrailReviewerPrompt().then((prompt) => {
@@ -72,14 +72,18 @@ export function GuardrailsView({ config, gatewayStatus, openApiKeys, save }: {
       });
     }
     return () => { active = false; };
-  }, [basePrompt, formatError, previewOpen]);
+  }, [basePrompt, formatError, previewOpen, t]);
+
+  function clearTestOutcome() {
+    setTestError("");
+    setTestResult(undefined);
+  }
 
   function change(patch: Partial<GuardrailConfig>) {
     setDraft((current) => ({ ...(current ?? saved), ...patch }));
     setSaveError("");
     setSaveMessage("");
-    setTestError("");
-    setTestResult(undefined);
+    clearTestOutcome();
   }
 
   const numberFieldsValid = Number.isInteger(policy.timeout_ms) && policy.timeout_ms >= 1 && policy.timeout_ms <= 30000 &&
@@ -109,8 +113,7 @@ export function GuardrailsView({ config, gatewayStatus, openApiKeys, save }: {
     }
     const event = testEvent;
     setTestBusy(true);
-    setTestError("");
-    setTestResult(undefined);
+    clearTestOutcome();
     try {
       const result = await api.testGuardrailReview({
         guardrail: policy, event, ...(event === "PreToolUse" ? { tool_name: testTool } : {}), summary: testSummary
@@ -139,7 +142,7 @@ export function GuardrailsView({ config, gatewayStatus, openApiKeys, save }: {
           <p className="mt-1 text-sm text-muted-foreground">{t("Review suspicious Claude Code activity without granting tool permissions.")}</p>
         </div>
         <div className="flex items-center gap-2">
-          {draft ? <Button disabled={policyBusy} onClick={() => { setDraft(undefined); setSaveError(""); setTestError(""); setTestResult(undefined); }} type="button" variant="outline">{t("Discard changes")}</Button> : null}
+          {draft ? <Button disabled={policyBusy} onClick={() => { setDraft(undefined); setSaveError(""); clearTestOutcome(); }} type="button" variant="outline">{t("Discard changes")}</Button> : null}
           <Button disabled={!draft || !policyValid || policyBusy} onClick={() => void savePolicy()} type="button">{saving ? t("Saving…") : t("Save policy")}</Button>
         </div>
       </header>
@@ -168,7 +171,10 @@ export function GuardrailsView({ config, gatewayStatus, openApiKeys, save }: {
             </Field>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-1">
-            <p className="text-xs text-muted-foreground">{t("Use a separate key not used by an inference client. CCR reserves it for guardrail review.")}</p>
+            <div className="space-y-1 text-xs text-muted-foreground">
+              <p>{t("Use a separate key not used by an inference client. CCR reserves it for guardrail review.")}</p>
+              {config.guardrail ? <p>{t("Revoke the current dedicated key in API Keys before switching to a different key.")}</p> : null}
+            </div>
             <Button onClick={openApiKeys} size="sm" type="button" variant="ghost">{t("API Keys")}</Button>
           </div>
           {policy.enabled && !keyResolved ? <p className="text-xs text-destructive">{t("Choose a non-primary, unexpired API key before enabling guardrails.")}</p> : null}
@@ -185,9 +191,9 @@ export function GuardrailsView({ config, gatewayStatus, openApiKeys, save }: {
                 <Badge variant="outline">{index + 1}</Badge>
                 <span className="min-w-0 flex-1 truncate font-mono text-xs" title={model}>{model}</span>
                 {missingModels.includes(model) ? <Badge variant="outline">{t("Unavailable")}</Badge> : null}
-                <Button aria-label={`Move reviewer ${index + 1} up`} disabled={policyBusy || index === 0} onClick={() => change({ models: reorder(policy.models, index, -1) })} size="icon" type="button" variant="ghost"><ArrowUp aria-hidden className="h-4 w-4" /></Button>
-                <Button aria-label={`Move reviewer ${index + 1} down`} disabled={policyBusy || index === policy.models.length - 1} onClick={() => change({ models: reorder(policy.models, index, 1) })} size="icon" type="button" variant="ghost"><ArrowDown aria-hidden className="h-4 w-4" /></Button>
-                <Button aria-label={`Remove reviewer ${index + 1}`} disabled={policyBusy} onClick={() => change({ models: policy.models.filter((_, position) => position !== index) })} size="icon" type="button" variant="ghost"><Trash2 aria-hidden className="h-4 w-4" /></Button>
+                <Button aria-label={t("Move reviewer {index} up").replace("{index}", String(index + 1))} disabled={policyBusy || index === 0} onClick={() => change({ models: reorder(policy.models, index, -1) })} size="icon" type="button" variant="ghost"><ArrowUp aria-hidden className="h-4 w-4" /></Button>
+                <Button aria-label={t("Move reviewer {index} down").replace("{index}", String(index + 1))} disabled={policyBusy || index === policy.models.length - 1} onClick={() => change({ models: reorder(policy.models, index, 1) })} size="icon" type="button" variant="ghost"><ArrowDown aria-hidden className="h-4 w-4" /></Button>
+                <Button aria-label={t("Remove reviewer {index}").replace("{index}", String(index + 1))} disabled={policyBusy} onClick={() => change({ models: policy.models.filter((_, position) => position !== index) })} size="icon" type="button" variant="ghost"><Trash2 aria-hidden className="h-4 w-4" /></Button>
               </li>
             ))}
           </ol>
@@ -240,11 +246,11 @@ export function GuardrailsView({ config, gatewayStatus, openApiKeys, save }: {
         <CardContent className="space-y-3">
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label={t("Hook event")}>
-              <select className={selectClass} disabled={testBusy} onChange={(event) => { setTestEvent(event.target.value === "UserPromptSubmit" ? "UserPromptSubmit" : "PreToolUse"); setTestResult(undefined); }} value={testEvent}><option value="PreToolUse">PreToolUse</option><option value="UserPromptSubmit">UserPromptSubmit</option></select>
+              <select className={selectClass} disabled={testBusy} onChange={(event) => { setTestEvent(event.target.value === "UserPromptSubmit" ? "UserPromptSubmit" : "PreToolUse"); clearTestOutcome(); }} value={testEvent}><option value="PreToolUse">PreToolUse</option><option value="UserPromptSubmit">UserPromptSubmit</option></select>
             </Field>
-            {testEvent === "PreToolUse" ? <Field label={t("Tool name")}><Input disabled={testBusy} maxLength={120} onChange={(event) => { setTestTool(event.target.value); setTestResult(undefined); }} value={testTool} /></Field> : null}
+            {testEvent === "PreToolUse" ? <Field label={t("Tool name")}><Input disabled={testBusy} maxLength={120} onChange={(event) => { setTestTool(event.target.value); clearTestOutcome(); }} value={testTool} /></Field> : null}
           </div>
-          <Field label={t("Synthetic review summary")}><Textarea disabled={testBusy} maxLength={8000} onChange={(event) => { setTestSummary(event.target.value); setTestResult(undefined); }} rows={4} value={testSummary} /></Field>
+          <Field label={t("Synthetic review summary")}><Textarea disabled={testBusy} maxLength={8000} onChange={(event) => { setTestSummary(event.target.value); clearTestOutcome(); }} rows={4} value={testSummary} /></Field>
           <div className="flex flex-wrap items-center gap-3">
             <Button disabled={!gatewayReady || !policy.models.length || Boolean(missingModels.length) || !numberFieldsValid || !testSummary.trim() || (testEvent === "PreToolUse" && !testTool.trim()) || testBusy || saving} onClick={() => void runTest()} type="button">{testBusy ? t("Reviewing…") : t("Run test review")}</Button>
             {!gatewayReady ? <p className="text-xs text-muted-foreground">{t("Start the CCR gateway to test a reviewer.")}</p> : null}

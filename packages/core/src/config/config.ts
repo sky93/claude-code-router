@@ -19,7 +19,7 @@ import { normalizeGrokProviderAccountConfig, normalizeGrokProviderMediaCapabilit
 import { removeOpenCodeProviderAccountConfig } from "@ccr/core/agents/local-providers/opencode";
 import { CLAUDE_DESKTOP_EFFORT_LEVELS, DESKTOP_BOOTSTRAP_BOOLEAN_SETTINGS, CLAUDE_CODE_DEFAULT_ENV, CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY_ENV, CLAUDE_DESIGN_PLUGIN_ID, CLAUDE_SHIP_PLUGIN_ID, DEFAULT_TRAY_COMPONENT_VARIANTS, GATEWAY_PLUGIN_PERMISSION_IDS, GATEWAY_PLUGIN_SURFACE_IDS, OVERVIEW_WIDGET_SIZE_VALUES, ROUTER_FALLBACK_MAX_RETRY_COUNT, ROUTER_SCRIPT_API_VERSION, ROUTER_SCRIPT_DEFAULT_TIMEOUT_MS, ROUTER_SCRIPT_MAX_TIMEOUT_MS, TRAY_SINGLETON_WIDGET_TYPES, TRAY_TOP_WIDGET_TYPES, TRAY_WINDOW_MODULE_IDS, enforceSingleEnabledGlobalProfilePerAgent, isEnabledGlobalProfile, knownGatewayPluginDefaultApps, knownGatewayPluginDefaultPermissions, knownGatewayPluginDefaultSurfaces } from "@ccr/core/contracts/app";
 import { createDefaultAppConfig } from "@ccr/core/config/default-config";
-import { normalizeGuardrailConfig } from "@ccr/core/config/guardrail";
+import { guardrailClientKeyId, normalizeGuardrailConfig } from "@ccr/core/config/guardrail";
 import { maxRequestLogBodyBytes } from "@ccr/core/observability/request-log-limits";
 import { findProviderPresetByBaseUrl, primaryProviderPresetEndpoint, providerApiKeySafetyIssue, providerEndpointCanReceiveProviderApiKey } from "@ccr/core/providers/presets/index";
 import { isDesktopAppRuntime } from "@ccr/core/runtime/desktop-app";
@@ -746,9 +746,13 @@ function readLegacyJsonConfig(): LegacyJsonConfigLoadResult | undefined {
 
 async function writeSanitizedConfig(config: AppConfig): Promise<void> {
   const sanitized = sanitizeConfigForDisk(config);
-  await updatePersistedAppConfig((current) => {
+  await updatePersistedAppConfig((current, readApiKeys) => {
     if (current !== undefined && config.configRevision !== appConfigRevision(current)) {
       throw new AppConfigConflictError();
+    }
+    const previousKeyId = guardrailClientKeyId(current);
+    if (previousKeyId && previousKeyId !== guardrailClientKeyId(sanitized) && readApiKeys().some((item) => item.id === previousKeyId)) {
+      throw new Error("Revoke the current dedicated guardrail key in API Keys before changing the key ID or removing the guardrail policy.");
     }
     return { ...sanitized, theme: isObject(current) && current.theme !== undefined ? current.theme : config.theme };
   });

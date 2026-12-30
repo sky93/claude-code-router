@@ -2,6 +2,13 @@ import type { GuardrailConfig } from "@ccr/core/contracts/app";
 
 export const maxGuardrailReviewerSelectorLength = 300;
 
+export function guardrailClientKeyId(config: unknown): string | undefined {
+  const policy = config && typeof config === "object" && "guardrail" in config ? config.guardrail : undefined;
+  if (!policy || typeof policy !== "object" || Array.isArray(policy)) return undefined;
+  const keyId = "client_key_id" in policy && typeof policy.client_key_id === "string" ? policy.client_key_id.trim() : "";
+  return keyId || "claude-guard";
+}
+
 export function normalizeGuardrailConfig(value: unknown): GuardrailConfig | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const guardrail = value as Record<string, unknown>;

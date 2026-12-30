@@ -318,7 +318,7 @@ func TestStructuredToolSecretRedaction(t *testing.T) {
 		if json.NewDecoder(r.Body).Decode(&request) != nil || !strings.Contains(request.Summary, "[REDACTED]") {
 			t.Error("missing redactions in valid payload")
 		}
-		for _, key := range []string{"token", "password", "Authorization", "api_key", "visible-context"} {
+		for _, key := range []string{"token", "password", "Authorization", "api_key", "DOCKER_AUTH_CONFIG", "visible-context", "visible-inline"} {
 			if !strings.Contains(request.Summary, key) {
 				t.Errorf("lost useful context %q", key)
 			}
@@ -328,7 +328,7 @@ func TestStructuredToolSecretRedaction(t *testing.T) {
 	}))
 	defer server.Close()
 	writeConfig(t, hooks, server.URL, 5000, 0600)
-	payload := `{"hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"description":"visible-context","parent":[{"token":"opaque-fixture-credential","password":{"fixture-field":"opaque-fixture-credential"}},{"Authorization":["opaque-fixture-credential"],"api_key":"opaque-fixture-credential"}]}}`
+	payload := `{"hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"description":"visible-context with {\"dbPassword\":\"opaque-fixture-credential\",\"label\":\"visible-inline\"}","parent":[{"token":"opaque-fixture-credential","password":{"fixture-field":"opaque-fixture-credential"}},{"Authorization":["opaque-fixture-credential"],"api_key":"opaque-fixture-credential","DOCKER_AUTH_CONFIG":"opaque-fixture-credential"}]}}`
 	exit, stdout, stderr := invoke(home, preToolUse, payload)
 	if exit != 0 || stderr != "" || hit.Load() != 1 {
 		t.Fatalf("expected classifier review of structured secret fields, got exit %d (stderr %q; %d calls)", exit, stderr, hit.Load())

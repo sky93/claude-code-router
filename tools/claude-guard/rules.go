@@ -30,7 +30,8 @@ var (
 	bearerToken      = regexp.MustCompile(`(?i)\b(?:Bearer[\p{Cc}\p{Z}]+)+[^\p{Cc}\p{Z}"'<>;,]+`)
 	envAssignment    = regexp.MustCompile(`\b([A-Za-z_][A-Za-z0-9_]*[\t ]*=[\t ]*)(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s;|&<>]+)`)
 	redactableURL    = regexp.MustCompile(`(?i)\b(?:https?://|ftp://|www\.)[^\s"'<>]+`)
-	secretField      = regexp.MustCompile(`(?:apikey|authorization|cookie|credentials?|passwd|password|privatekey|secret(?:key)?|token)$`)
+	secretField      = regexp.MustCompile(`(?:apikey|authconfig|authorization|cookie|credentials?|dockercfg|passwd|password|privatekey|secret(?:key)?|token)$`)
+	quotedJSONPair   = regexp.MustCompile(`("(?:\\.|[^"\\\r\n])*")[\t\r\n ]*:[\t\r\n ]*("(?:\\.|[^"\\\r\n])*")`)
 )
 
 type localResult struct {
@@ -101,12 +102,7 @@ func toolInputTexts(raw json.RawMessage) (text, summary string, hasSecretField b
 			sort.Strings(keys)
 			for _, key := range keys {
 				writeLine(key, redact)
-				redactValue := secretField.MatchString(strings.Map(func(r rune) rune {
-					if unicode.IsLetter(r) || unicode.IsDigit(r) {
-						return unicode.ToLower(r)
-					}
-					return -1
-				}, key))
+				redactValue := isSecretField(key)
 				if redactValue && !redact {
 					sanitized.WriteString("[REDACTED]\n")
 					hasSecretField = true
@@ -123,6 +119,24 @@ func toolInputTexts(raw json.RawMessage) (text, summary string, hasSecretField b
 	}
 	walk(value, false)
 	return input.String(), sanitized.String(), hasSecretField
+}
+
+func isSecretField(key string) bool {
+	return secretField.MatchString(strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return unicode.ToLower(r)
+		}
+		return -1
+	}, key))
+}
+
+func scrubQuotedJSONPair(pair string) string {
+	match := quotedJSONPair.FindStringSubmatchIndex(pair)
+	var key string
+	if len(match) < 6 || json.Unmarshal([]byte(pair[match[2]:match[3]]), &key) != nil || !isSecretField(key) {
+		return pair
+	}
+	return pair[:match[4]] + `"[REDACTED]"`
 }
 
 func stripFormat(s string) string {
@@ -163,6 +177,7 @@ func safeText(s string, maxRunes int, literals ...string) string {
 		}
 	}
 	s = privateBlock.ReplaceAllString(s, "[REDACTED]")
+	s = quotedJSONPair.ReplaceAllStringFunc(s, scrubQuotedJSONPair)
 	s = bearerToken.ReplaceAllString(s, "Bearer [REDACTED]")
 	s = knownToken.ReplaceAllString(s, "[REDACTED]")
 	s = redactableURL.ReplaceAllStringFunc(s, scrubURL)

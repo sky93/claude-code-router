@@ -3,10 +3,10 @@ import type { AppConfig, GuardrailConfig, GuardrailReviewResult } from "@ccr/cor
 import { normalizeGuardrailConfig } from "@ccr/core/config/guardrail";
 import { authorize, reserveApiKeyLimits } from "@ccr/core/gateway/auth/api-key-authorizer";
 import { readHeader, sendJson } from "@ccr/core/gateway/http/io";
+export { guardrailMarkerHeader } from "@ccr/core/gateway/core-runtime/router-plugin-contract";
 
 export const guardrailReviewPath = "/v1/guardrail/review";
 export const guardrailHookPath = "/v1/guardrail/claude-hook";
-export const guardrailMarkerHeader = "x-claude-guard";
 const maxRequestBytes = 128 * 1024;
 
 type Event = "PreToolUse" | "UserPromptSubmit";
@@ -38,7 +38,7 @@ const shellMutation = /(?:^|[\s;|&])(?:rm|mv|cp|tee|chmod|chown|touch|install|tr
 const obfuscation = /\b(?:base64|eval)\b|\bpython(?:3)?\s+-c\b|\bnode\s+-e\b/i;
 const sensitiveField = /(?:^|[^a-z0-9])(?:api[-_ ]?key|auth(?:orization)?|(?:access[-_ ]?)?token|password|secret|private[-_ ]?key|cookie|credentials?)(?:$|[^a-z0-9])/i;
 
-const sensitiveFieldSuffix = /(?:apikey|authorization|cookie|credentials?|passwd|password|privatekey|secret(?:key)?|token)$/;
+const sensitiveFieldSuffix = /(?:apikey|authconfig|authorization|cookie|credentials?|dockercfg|passwd|password|privatekey|secret(?:key)?|token)$/;
 
 function isSensitiveField(key: string): boolean {
   return sensitiveField.test(key) || sensitiveFieldSuffix.test(key.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ""));
@@ -61,7 +61,15 @@ function redact(text: string, key: string): string {
     .replace(/-----BEGIN [^-\r\n]+-----[\s\S]*?(?:-----END [^-\r\n]+-----|$)/gi, "[REDACTED]")
     .replace(/\b(?:Bearer\s+)+[^\s"'<>;,}]+/gi, "[REDACTED]")
     .replace(/\b(?:sk-(?:ant-)?|AIza|ghp_)[A-Za-z0-9_-]+/gi, "[REDACTED]")
+    .replace(/("(?:\\.|[^"\\])*")(\s*:\s*)("(?:\\.|[^"\\])*")/g, (pair, field: string, separator: string) => {
+      try {
+        return isSensitiveField(JSON.parse(field)) ? `${field}${separator}"[REDACTED]"` : pair;
+      } catch {
+        return pair;
+      }
+    })
     .replace(/(https?:\/\/)[^\s/@]+@/gi, "$1[REDACTED]@")
+    .replace(/https?:\/\/[^\s"'<>`\\]+/gi, (url) => url.split(/[?#]/, 1)[0])
     .replace(/\b([\w]*(?:KEY|TOKEN|PASSWORD|SECRET)[\w]*)[\t ]*=[\t ]*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s;]+)/gi, "$1=[REDACTED]");
 }
 

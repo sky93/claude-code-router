@@ -35,6 +35,7 @@ export const ccrRouteReasonHeader = "x-ccr-route-reason";
 export const ccrRouteSourceHeader = "x-ccr-route-source";
 export const ccrRouteDiagnosticsHeader = "x-ccr-route-diagnostics";
 export const ccrRoutedModelHeader = "x-ccr-routed-model";
+export const guardrailMarkerHeader = "x-claude-guard";
 export const ccrRouteFallbackHeader = "x-ccr-route-fallback";
 export const ccrRouteSessionIdHeader = "x-ccr-route-session-id";
 export const ccrRouteTokenCountHeader = "x-ccr-route-token-count";

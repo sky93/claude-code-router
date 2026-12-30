@@ -1,13 +1,15 @@
 import { randomUUID } from "node:crypto";
+import { ccrRoutedModelHeader } from "@ccr/core/gateway/core-runtime/router-plugin-contract";
 import { guardrailMarkerHeader, guardrailReviewPath, type GuardrailDispatch } from "@ccr/core/gateway/guardrail/review";
 import { cancelResponseBody, fetchUpstreamWithFallback } from "@ccr/core/gateway/upstream/executor";
 import { shouldRecordRequestLogs } from "@ccr/core/observability/raw-trace-sync";
 import { recordGatewayRequestLog } from "@ccr/core/observability/request-log-store";
 import { recordProviderCredentialOutcome } from "@ccr/core/providers/credential-pool";
 import { modelRegistryForConfig, parseProviderModelSelector } from "@ccr/core/routing/model-registry";
+import { sanitizeHeaderValue } from "@ccr/core/providers/runtime-topology";
 
 export async function dispatchGuardrailReview(input: Parameters<GuardrailDispatch>[0] & {
-  coreAuthToken: string; coreEndpoint: string;
+  coreAuthToken: string; coreEndpoint: string; singleRuntime?: boolean;
 }): Promise<string> {
   const { config, model, signal } = input;
   const selected = parseProviderModelSelector(model) && modelRegistryForConfig(config).resolveProviderModel(model);
@@ -27,6 +29,8 @@ export async function dispatchGuardrailReview(input: Parameters<GuardrailDispatc
       headers: {
         "anthropic-version": "2023-06-01",
         "content-type": "application/json",
+        ...(input.singleRuntime ? { authorization: `Bearer ${input.coreAuthToken}` } : {}),
+        [ccrRoutedModelHeader]: sanitizeHeaderValue(selector),
         [guardrailMarkerHeader]: "1",
         "x-client-request-id": requestId
       },

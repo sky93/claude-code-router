@@ -56,6 +56,22 @@ test("guardrails show the configured reviewer order and only safe policy actions
   assert.match(html, /Synthetic review summary/);
 });
 
+test("guardrail configuration and decision labels are translated in Chinese", () => {
+  const config = appConfigFixture();
+  config.APIKEYS = [];
+  const html = renderToStaticMarkup(
+    <AppI18nContext.Provider value={appCopy.zh}>
+      <GuardrailsView config={config} gatewayStatus={fallbackGatewayStatus} openApiKeys={() => undefined} save={async () => true} />
+    </AppI18nContext.Provider>
+  );
+
+  assert.match(html, /保存策略/);
+  assert.match(html, /专用客户端密钥/);
+  assert.match(html, /<option value="ask" selected="">询问<\/option><option value="deny">拒绝<\/option>/);
+  assert.match(html, /模拟审查摘要/);
+  assert.doesNotMatch(html, /Save policy|Dedicated client key|Synthetic review summary/);
+});
+
 test("sidebar navigation scrolls vertically without displacing the settings footer", () => {
   const html = renderToStaticMarkup(
     <MainLayout

@@ -47,6 +47,7 @@ import {
   ccrRouterRouteResolverKey,
   ccrRouterRequestTransformKey,
   encodeCcrRouteFallbackHeader,
+  guardrailMarkerHeader,
   type CcrRouterPluginRouteRequest
 } from "@ccr/core/gateway/core-runtime/router-plugin-contract";
 import { coalesceAnthropicReasoningResponse } from "@ccr/core/gateway/features/anthropic-reasoning-response";
@@ -384,7 +385,11 @@ export async function createGatewayPlugin(input: GatewayPluginFactoryInput = {})
         const headers = request?.headers;
         let apiKey: ApiKeyConfig | undefined;
         if (publicGatewayMode) {
-          stripUntrustedCcrRouteHeaders(headers);
+          const internalReview = readHeader(headers, guardrailMarkerHeader) === "1" && isCoreGatewayRequest(headers, coreAuthToken);
+          if (!internalReview) {
+            stripUntrustedCcrRouteHeaders(headers);
+            if (headers) delete headers[guardrailMarkerHeader];
+          }
           const authorization = await resolvePublicGatewayAuth(config, headers, {
             coreAuthToken,
             publicAuthKeys,

@@ -431,14 +431,17 @@ class GatewayService {
 
   async testGuardrailReview(config: AppConfig, request: GuardrailTestRequest): Promise<GuardrailReviewResult> {
     const status = this.getStatus();
-    if (status.state !== "running" || !this.coreAuthToken || !status.coreEndpoint || status.gatewayManagedExternally) {
+    const coreAuthToken = this.coreAuthToken;
+    const singleRuntime = Boolean(this.child && !this.server);
+    if (status.state !== "running" || !coreAuthToken || !status.coreEndpoint || status.gatewayManagedExternally) {
       throw new Error("Start the managed CCR gateway before testing a guardrail reviewer.");
     }
-    return reviewGuardrail(config, request, (input) => dispatchGuardrailReview({
-      ...input,
-      coreAuthToken: this.coreAuthToken,
-      coreEndpoint: status.coreEndpoint
-    }));
+    return reviewGuardrail(config, request, (input) => {
+      if (this.coreAuthToken !== coreAuthToken || this.status.coreEndpoint !== status.coreEndpoint) {
+        throw new Error("The CCR runtime changed during this draft test.");
+      }
+      return dispatchGuardrailReview({ ...input, coreAuthToken, coreEndpoint: status.coreEndpoint, singleRuntime });
+    });
   }
 
   async updateConfig(config: AppConfig): Promise<void> {

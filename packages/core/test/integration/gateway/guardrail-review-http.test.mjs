@@ -48,7 +48,7 @@ test("guardrail review authenticates, redacts, and falls back through native CCR
   try {
     const origin = await listen(upstream);
     const { createDefaultAppConfig } = await import("@ccr/core/config/default-config.ts");
-    const { loadAppConfig, saveAppConfig } = await import("@ccr/core/config/config.ts");
+    const { loadAppConfig, saveApiKeysConfig, saveAppConfig } = await import("@ccr/core/config/config.ts");
     const { gatewayService } = await import("@ccr/core/gateway/application/gateway-service.ts");
     const { requestLogRuntime } = await import("@ccr/core/observability/request-log-store.ts");
     // The test bundler emits the standalone worker in a separate runtime
@@ -74,6 +74,38 @@ test("guardrail review authenticates, redacts, and falls back through native CCR
       provider(origin, "anthropic", "anthropic_messages", "reviewer-two"),
       provider(origin, "gemini", "gemini_generate_content", "reviewer-three")
     ];
+    config.Router.rules = [{
+      condition: { left: "request.url", operator: "contains", right: "/v1/messages" },
+      enabled: true, id: "ordinary-override", name: "Ordinary override", type: "condition",
+      rewrites: [{ key: "request.body.model", operation: "set", value: selectors[0] }]
+    }];
+
+    const unsaved = { ...config, guardrail: undefined };
+    const single = await gateway.start(unsaved);
+    assert.equal(single.state, "running", single.lastError);
+    assert.equal(single.endpoint, single.coreEndpoint);
+    const singlePreview = await gateway.testGuardrailReview(unsaved, {
+      event: "PreToolUse", tool_name: "WebFetch", summary: "Inspect documentation example.",
+      guardrail: { ...config.guardrail, models: [selectors[2]] }
+    });
+    assert.equal(singlePreview.model_used, selectors[2], "draft reviews work before saving guardrails");
+    assert.equal(attempts.length, 1);
+    assert.match(attempts.at(-1).path, /^\/gemini\//);
+    // Ordinary client headers cannot bypass the routing rule in public mode.
+    const normal = await fetch(single.endpoint + "/v1/messages", {
+      method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${primaryKey}`,
+        "x-claude-guard": "1", "x-ccr-routed-model": selectors[2], "anthropic-version": "2023-06-01" },
+      body: JSON.stringify({ model: selectors[2], max_tokens: 10, messages: [{ role: "user", content: "Synthetic fixture" }] })
+    });
+    assert.equal(normal.status, 200);
+    await normal.arrayBuffer();
+    assert.match(attempts.at(-1).path, /^\/openai\//);
+    assert.equal(attempts.at(-1).headers["x-claude-guard"], undefined);
+    await gateway.stop();
+    attempts.length = 0;
+    logRecords.length = 0;
+
+    await saveApiKeysConfig(config.APIKEYS);
     const saved = await saveAppConfig({ ...await loadAppConfig(), guardrail: config.guardrail });
     assert.deepEqual(saved.guardrail, config.guardrail);
 
@@ -185,6 +217,30 @@ test("guardrail review authenticates, redacts, and falls back through native CCR
     const promptWire = JSON.stringify(attempts.at(-1).body);
     assert.match(promptWire, /\[REDACTED\]; \[REDACTED\]; after credentials/);
     assert.doesNotMatch(promptWire, /fixture-(?:newline|space)/);
+
+    const secretParams = "https://example.invalid/docs?mode=private-fixture-query#private-fixture-fragment";
+    const scrubbed = await post(adapter, JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "WebFetch", tool_input: {
+      description: 'JSON sample {"password":"opaque-inline-fixture","label":"visible-example"}', url: secretParams
+    } }), reviewerKey);
+    assert.equal(scrubbed.status, 200);
+    const scrubbedWire = JSON.stringify(attempts.at(-1).body);
+    assert.match(scrubbedWire, /visible-example/);
+    assert.match(scrubbedWire, /https:\/\/example\.invalid\/docs/);
+    assert.doesNotMatch(scrubbedWire, /opaque-inline-fixture|private-fixture-(?:query|fragment)/);
+    await post(adapter, JSON.stringify({ hook_event_name: "UserPromptSubmit", prompt: `Inspect ${secretParams}` }), reviewerKey);
+    assert.doesNotMatch(JSON.stringify(attempts.at(-1).body), /private-fixture-(?:query|fragment)/);
+
+    const replacement = { ...config.APIKEYS[1], id: "new-review-key", key: "synthetic-replacement-key" };
+    const current = await loadAppConfig();
+    const rotatedPolicy = { ...current.guardrail, client_key_id: replacement.id };
+    await assert.rejects(saveAppConfig({ ...current, guardrail: rotatedPolicy }), /Revoke the current dedicated guardrail key/);
+    await assert.rejects(saveAppConfig({ ...current, guardrail: undefined }), /Revoke the current dedicated guardrail key/);
+    const revoked = await saveApiKeysConfig([config.APIKEYS[0], replacement]);
+    const rotated = await saveAppConfig({ ...revoked, guardrail: rotatedPolicy });
+    assert.equal(rotated.guardrail.client_key_id, replacement.id);
+    await gateway.updateConfig({ ...config, APIKEYS: rotated.APIKEYS, guardrail: rotated.guardrail });
+    assert.equal((await fetch(status.endpoint + "/v1/models", { headers: { authorization: `Bearer ${reviewerKey}` } })).status, 401);
+    assert.equal((await fetch(status.endpoint + "/v1/models", { headers: { authorization: `Bearer ${replacement.key}` } })).status, 403);
   } finally {
     await gateway?.stop();
     await close(upstream);
