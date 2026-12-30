@@ -221,6 +221,57 @@ test("gateway HTTP model discovery and request access honor profile model allowl
     assert.equal((await countVariant(variant("beta"))).status, 403);
     assert.equal((await countVariant("anthropic/claude-ccr-e-high-hzzz")).status, 400);
 
+
+    const previousDesktopProvider = process.env.CCR_CLAUDE_DESKTOP_PROVIDER;
+    process.env.CCR_CLAUDE_DESKTOP_PROVIDER = "Eden-AI";
+    t.after(() => {
+      if (previousDesktopProvider === undefined) delete process.env.CCR_CLAUDE_DESKTOP_PROVIDER;
+      else process.env.CCR_CLAUDE_DESKTOP_PROVIDER = previousDesktopProvider;
+    });
+    const bare = "claude-opus-5-5";
+    const eden = "Eden-AI/claude-opus-5.5";
+    config.Providers = [...config.Providers,
+      { name: "Official", models: [bare], type: "anthropic_messages" },
+      { name: "Eden-AI", models: ["claude-opus-5.5"], type: "anthropic_messages" }
+    ];
+    for (const [id, model] of [["bare-only", bare], ["eden-only", eden]]) {
+      const profile = { agent: "claude-code", enabled: true, id, model, availableModels: [model], scope: "ccr" };
+      config.profile.profiles.push(profile);
+      config.APIKEYS.push({ id: profileApiKeyId(profile), name: id, key: id });
+    }
+
+    const upstreamModels = [];
+    const core = createServer(async (request, response) => {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      if (request.url === "/v1/messages") upstreamModels.push(JSON.parse(Buffer.concat(chunks)).model);
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({
+        id: "msg_test", type: "message", role: "assistant", model: "claude-opus-5.5",
+        content: [{ type: "text", text: "ok" }], usage: { input_tokens: 1, output_tokens: 1 }
+      }));
+    });
+    try {
+      await listen(core);
+      status.coreEndpoint = `http://127.0.0.1:${serverPort(core)}`;
+      const call = (path, key, model) => fetch(endpoint + path, {
+        method: "POST",
+        headers: { ...authHeaders(key), "content-type": "application/json" },
+        body: JSON.stringify({ model, max_tokens: 8, messages: [{ role: "user", content: "hello" }] })
+      });
+      for (const path of ["/v1/messages", "/v1/messages/count_tokens"]) {
+        const deniedEden = await call(path, "bare-only", eden);
+        assert.equal(deniedEden.status, 403, await deniedEden.text());
+        const deniedAlias = await call(path, "bare-only", bare);
+        assert.equal(deniedAlias.status, 403, await deniedAlias.text());
+        const allowedAlias = await call(path, "eden-only", bare);
+        assert.equal(allowedAlias.status, 200, await allowedAlias.text());
+      }
+      assert.equal(upstreamModels.length, 1);
+      assert.match(upstreamModels[0], /claude-opus-5\.5$/);
+    } finally {
+      await closeServer(core);
+    }
   } finally {
     await closeServer(server);
   }

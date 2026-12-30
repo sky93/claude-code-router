@@ -57,7 +57,7 @@ import { gatewayRuntimeConfigControlPath, gatewayRuntimeConfigRevision } from "@
 import {
   prepareClaudeAppDiscoveredModelRequest,
   isClaudeAppEffortVariant,
-  resolveClaudeAppEffortVariant,
+  resolveClaudeAppCountTokensModel,
   createClaudeCliBootstrapResponse,
   createGatewayModelsResponse,
   resolveGatewayPublicModelId
@@ -376,12 +376,11 @@ export async function createGatewayPlugin(input: GatewayPluginFactoryInput = {})
         const apiKey = await resolveApiKey(config, request.headers);
         const requestedModel = requestLogRequestedModel(httpRequestBodyBuffer(body), requestPath(request.url ?? "/v1/messages/count_tokens"));
         const profile = profileForApiKey(config, apiKey);
-        let modelForAuthorization = requestedModel;
-        if (requestedModel && isClaudeAppEffortVariant(requestedModel)) {
-          modelForAuthorization = resolveClaudeAppEffortVariant(config, requestedModel, profile);
-          if (!modelForAuthorization) {
-            return reply.code(400).send({ error: { message: "Unavailable model effort variant" } });
-          }
+        const modelForAuthorization = requestedModel
+          ? resolveClaudeAppCountTokensModel(config, requestedModel, profile)
+          : undefined;
+        if (requestedModel && !modelForAuthorization) {
+          return reply.code(400).send({ error: { message: "Unavailable model effort variant" } });
         }
         if (modelForAuthorization && !isModelAllowedForProfile(config, profile, modelForAuthorization)) {
           return reply.code(403).send(profileModelNotAllowedError(requestedModel ?? modelForAuthorization));

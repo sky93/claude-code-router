@@ -32,6 +32,7 @@ type ProviderPluginRequestInput = {
     apikey?: string;
     baseurl?: string;
     type?: string;
+    modelMetadata?: Record<string, { supportedReasoningLevels?: Array<{ effort: string }> }>;
   };
   upstreamRequest: UpstreamRequest;
 };
@@ -315,7 +316,15 @@ function withDesktopEffort(input: ProviderPluginRequestInput): unknown {
   delete next.output_config;
   delete next.thinking;
   delete next.reasoning;
-  next.reasoning_effort = effort;
+  const model = typeof next.model === "string" ? next.model.trim().toLowerCase() : undefined;
+  const metadata = Object.entries(input.targetProviderConfig.modelMetadata ?? {}).find(([id]) =>
+    id.trim().toLowerCase() === model
+  )?.[1];
+  if (metadata?.supportedReasoningLevels?.some((level) => level.effort === effort)) {
+    next.reasoning_effort = effort;
+  } else {
+    delete next.reasoning_effort;
+  }
   return next;
 }
 

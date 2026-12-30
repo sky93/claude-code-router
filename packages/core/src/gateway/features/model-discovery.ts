@@ -70,7 +70,7 @@ export function isClaudeAppEffortVariant(model: string | undefined): boolean {
   return /^anthropic\/claude-ccr-e-/i.test(normalizeRouteSelector(model) ?? "");
 }
 
-function desktopEfforts(config: AppConfig, target: string): string[] {
+export function desktopEfforts(config: AppConfig, target: string): string[] {
   if (process.env.CCR_DESKTOP_EFFORT_VARIANTS !== "1") return [];
   const resolved = modelRegistryForConfig(config).resolveProviderModel(target);
   if (!resolved) return [];
@@ -171,11 +171,16 @@ export function prepareClaudeAppDiscoveredModelRequest(
 }
 
 
-export function resolveClaudeAppEffortVariant(config: AppConfig, model: string, profile?: ProfileConfig): string | undefined {
+export function resolveClaudeAppCountTokensModel(config: AppConfig, model: string, profile?: ProfileConfig): string | undefined {
   const normalized = normalizeRouteSelector(model);
-  return normalized && isClaudeAppEffortVariant(normalized)
-    ? resolveClaudeAppDiscoveredModel(config, normalized, profile)?.routedModel
-    : undefined;
+  if (!normalized) return undefined;
+  if (isClaudeAppEffortVariant(normalized)) {
+    return resolveClaudeAppDiscoveredModel(config, normalized, profile)?.routedModel;
+  }
+  if (process.env.CCR_CLAUDE_DESKTOP_PROVIDER && /^claude-/i.test(normalized)) {
+    return resolveClaudeAppDiscoveredModel(config, normalized, profile)?.routedModel ?? model;
+  }
+  return model;
 }
 
 function resolveClaudeAppDiscoveredModel(config: AppConfig, normalizedModel: string, profile?: ProfileConfig) {
