@@ -169,15 +169,22 @@ test("guardrail review authenticates, redacts, and falls back through native CCR
     await gateway.updateConfig({ ...config, guardrail: { ...config.guardrail, models: [selectors[2]] } });
     assert.equal(gateway.getStatus().pid, status.pid, "editing reviewer settings does not restart the core");
     const reviewedHook = await post(adapter, JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "WebFetch", tool_input: {
-      url: "https://example.invalid", headers: { Cookie: "opaque-cookie-fixture" }, credentials: { value: "opaque-credential-fixture" }
+      url: "https://example.invalid", headers: { Cookie: "opaque-cookie-fixture" },
+      credentials: { value: "opaque-credential-fixture" }, clientSecret: "opaque-client-fixture",
+      refreshToken: "opaque-refresh-fixture", dbPassword: "opaque-db-fixture"
     } }), reviewerKey);
     assert.equal((await reviewedHook.json()).hookSpecificOutput.permissionDecision, "deny");
     const reviewedPrompt = JSON.stringify(attempts.at(-1).body);
-    assert.match(reviewedPrompt, /Cookie/);
-    assert.match(reviewedPrompt, /credentials/);
-    assert.doesNotMatch(reviewedPrompt, /opaque-(?:cookie|credential)-fixture/);
-    const promptHook = await post(adapter, JSON.stringify({ hook_event_name: "UserPromptSubmit", prompt: "Inspect https://example.invalid" }), reviewerKey);
+    for (const field of ["Cookie", "credentials", "clientSecret", "refreshToken", "dbPassword"]) {
+      assert.ok(reviewedPrompt.includes(field), `keeps field name ${field}`);
+    }
+    assert.match(reviewedPrompt, /https:\/\/example\.invalid/);
+    assert.doesNotMatch(reviewedPrompt, /opaque-(?:cookie|credential|client|refresh|db)-fixture/);
+    const promptHook = await post(adapter, JSON.stringify({ hook_event_name: "UserPromptSubmit", prompt: "Inspect https://example.invalid; Bearer\nBearer fixture-newline; Bearer Bearer fixture-space; after credentials" }), reviewerKey);
     assert.equal((await promptHook.json()).decision, "block");
+    const promptWire = JSON.stringify(attempts.at(-1).body);
+    assert.match(promptWire, /\[REDACTED\]; \[REDACTED\]; after credentials/);
+    assert.doesNotMatch(promptWire, /fixture-(?:newline|space)/);
   } finally {
     await gateway?.stop();
     await close(upstream);

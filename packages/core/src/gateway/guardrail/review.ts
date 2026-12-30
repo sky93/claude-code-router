@@ -38,6 +38,12 @@ const shellMutation = /(?:^|[\s;|&])(?:rm|mv|cp|tee|chmod|chown|touch|install|tr
 const obfuscation = /\b(?:base64|eval)\b|\bpython(?:3)?\s+-c\b|\bnode\s+-e\b/i;
 const sensitiveField = /(?:^|[^a-z0-9])(?:api[-_ ]?key|auth(?:orization)?|(?:access[-_ ]?)?token|password|secret|private[-_ ]?key|cookie|credentials?)(?:$|[^a-z0-9])/i;
 
+const sensitiveFieldSuffix = /(?:apikey|authorization|cookie|credentials?|passwd|password|privatekey|secret(?:key)?|token)$/;
+
+function isSensitiveField(key: string): boolean {
+  return sensitiveField.test(key) || sensitiveFieldSuffix.test(key.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ""));
+}
+
 function localDecision(input: ReviewInput): "deny" | "pass" | "review" {
   const { event, tool_name: tool, summary: text } = input;
   if (marker.test(text) || (role.test(text) && verify.test(text)) || (credentials.test(text) && network.test(text)) ||
@@ -53,7 +59,7 @@ function localDecision(input: ReviewInput): "deny" | "pass" | "review" {
 function redact(text: string, key: string): string {
   return (key ? text.replaceAll(key, "[REDACTED]") : text)
     .replace(/-----BEGIN [^-\r\n]+-----[\s\S]*?(?:-----END [^-\r\n]+-----|$)/gi, "[REDACTED]")
-    .replace(/\bBearer\s+[^\s"'<>;,}]+/gi, "[REDACTED]")
+    .replace(/\b(?:Bearer\s+)+[^\s"'<>;,}]+/gi, "[REDACTED]")
     .replace(/\b(?:sk-(?:ant-)?|AIza|ghp_)[A-Za-z0-9_-]+/gi, "[REDACTED]")
     .replace(/(https?:\/\/)[^\s/@]+@/gi, "$1[REDACTED]@")
     .replace(/\b([\w]*(?:KEY|TOKEN|PASSWORD|SECRET)[\w]*)[\t ]*=[\t ]*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s;]+)/gi, "$1=[REDACTED]");
@@ -197,7 +203,7 @@ function decodedValues(input: Record<string, unknown>, scrub = false): string[] 
     else if (value && typeof value === "object") {
       for (const [key, item] of Object.entries(value)) {
         result.push(key);
-        pending.push(scrub && sensitiveField.test(key) ? "[REDACTED]" : item);
+        pending.push(scrub && isSensitiveField(key) ? "[REDACTED]" : item);
       }
     }
   }

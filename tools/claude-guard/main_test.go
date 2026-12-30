@@ -293,14 +293,18 @@ func TestPrivateFilesAndURL(t *testing.T) {
 func TestTierOneAuditRedaction(t *testing.T) {
 	home, hooks := fixtureHome(t)
 	writeConfig(t, hooks, "https://classifier.example.invalid", 5000, 0600)
-	_, stdout, stderr := invoke(home, preToolUse, hookJSON(preToolUse, "Bash", "CANARYDROP "+fixtureSensitiveText()+" Bearer\nopaque-fixture-credential"))
+	_, stdout, stderr := invoke(home, preToolUse, hookJSON(preToolUse, "Bash", "CANARYDROP "+fixtureSensitiveText()+
+		" Bearer\nopaque-fixture-credential; Bearer\nBearer fixture-newline; Bearer Bearer fixture-space; after credentials"))
 	if stderr != "" {
 		t.Fatalf("unexpected stderr: %q", stderr)
 	}
 	checkDecision(t, preToolUse, stdout, "deny")
 	rec, raw := readAudit(t, filepath.Join(hooks, auditFile))
-	if rec.Tier != 1 || !strings.Contains(rec.Summary, "[REDACTED]") {
+	if rec.Tier != 1 || !strings.Contains(rec.Summary, "Bearer [REDACTED]; Bearer [REDACTED]; Bearer [REDACTED]; after credentials") {
 		t.Fatal("missing tier one redaction")
+	}
+	if strings.Contains(raw, "fixture-newline") || strings.Contains(raw, "fixture-space") {
+		t.Fatal("audit contains a synthetic credential")
 	}
 	checkRedaction(t, raw)
 }
