@@ -17,16 +17,33 @@ if (build.status !== 0) {
 }
 
 async function runIsolatedWeb() {
-  const state = await mkdtemp(path.join(os.tmpdir(), "ccr-web-dev-"));
-  const home = path.join(state, "home");
-  const appData = path.join(state, "app-data");
-  const userData = path.join(state, "user-data");
+  let state;
+  let server;
+  let shutdownSignal;
+  const signalExitCode = (signal) => signal === "SIGINT" ? 130 : signal === "SIGTERM" ? 143 : 1;
+  const forwardSignal = (signal) => {
+    if (shutdownSignal) return;
+    shutdownSignal = signal;
+    server?.kill(signal);
+  };
+  const interrupt = () => forwardSignal("SIGINT");
+  const terminate = () => forwardSignal("SIGTERM");
+  process.on("SIGINT", interrupt);
+  process.on("SIGTERM", terminate);
   try {
+    state = await mkdtemp(path.join(os.tmpdir(), "ccr-web-dev-"));
+    const home = path.join(state, "home");
+    const appData = path.join(state, "app-data");
+    const userData = path.join(state, "user-data");
     await Promise.all([home, appData, userData].map((directory) => mkdir(directory, { mode: 0o700 })));
+    if (shutdownSignal) {
+      process.exitCode = signalExitCode(shutdownSignal);
+      return;
+    }
     const env = Object.fromEntries(["PATH", "Path", "SystemRoot", "WINDIR", "ComSpec", "PATHEXT", "TMPDIR", "TEMP", "TMP"]
       .filter((key) => process.env[key] !== undefined)
       .map((key) => [key, process.env[key]]));
-    const server = spawn(process.execPath, [
+    server = spawn(process.execPath, [
       path.join(project, "packages/core/dist/main/server.js"),
       "--host", "127.0.0.1", "--port", "3469", "--no-open", "--no-gateway"
     ], {
@@ -46,21 +63,18 @@ async function runIsolatedWeb() {
         CCR_MODEL_CATALOG_PATH: path.join(project, "packages/core/dist/models.json")
       }
     });
-    const interrupt = () => server.kill("SIGINT");
-    const terminate = () => server.kill("SIGTERM");
-    process.once("SIGINT", interrupt);
-    process.once("SIGTERM", terminate);
+    process.exitCode = await new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.once("exit", (code, signal) => resolve(code ?? signalExitCode(signal)));
+    });
+  } finally {
+    server = undefined;
     try {
-      process.exitCode = await new Promise((resolve, reject) => {
-        server.once("error", reject);
-        server.once("exit", (code, signal) => resolve(code ?? (signal === "SIGINT" ? 130 : signal === "SIGTERM" ? 143 : 1)));
-      });
+      // This is the private directory just returned by mkdtemp, never a caller path.
+      if (state) await rm(state, { recursive: true, force: true });
     } finally {
       process.off("SIGINT", interrupt);
       process.off("SIGTERM", terminate);
     }
-  } finally {
-    // This is the private directory just returned by mkdtemp, never a caller path.
-    await rm(state, { recursive: true, force: true });
   }
 }
