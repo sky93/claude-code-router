@@ -1230,7 +1230,7 @@ export function createProviderAccountDraftFromConfig(account: ProviderAccountCon
       accountRefreshIntervalMs: account.refreshIntervalMs ? String(account.refreshIntervalMs) : ""
     };
   }
-  if (jsonConnector.parser || flatDraftDropsMeters(jsonConnector.mapping.meters)) {
+  if (httpJsonConnector?.auth === "usage-ledger" || jsonConnector.parser || flatDraftDropsMeters(jsonConnector.mapping.meters)) {
     return {
       ...base,
       accountConnectorsText: JSON.stringify(connectors, null, 2),
@@ -1457,7 +1457,7 @@ export function providerAccountConnectorApiKeySafetyIssue(
 ): ProviderIdentitySafetyIssue | undefined {
   if (connector.type === "http-json") {
     const httpJsonConnector = connector as ProviderAccountHttpJsonConnectorConfig;
-    if ((httpJsonConnector.auth ?? "provider-api-key") === "none") {
+    if (httpJsonConnector.auth === "none" || httpJsonConnector.auth === "usage-ledger") {
       return undefined;
     }
     return providerAccountEndpointApiKeySafetyIssue(httpJsonConnector.endpoint, input);
@@ -1465,7 +1465,7 @@ export function providerAccountConnectorApiKeySafetyIssue(
 
   if (connector.type === "standard") {
     const standardConnector = connector as ProviderAccountStandardConnectorConfig;
-    if ((standardConnector.auth ?? "provider-api-key") === "none") {
+    if (standardConnector.auth === "none" || standardConnector.auth === "usage-ledger") {
       return undefined;
     }
     const endpoints = [

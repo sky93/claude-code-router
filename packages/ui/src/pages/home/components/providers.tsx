@@ -2974,7 +2974,7 @@ function ProviderUsageSettings({
     setTestError("");
     try {
       const result = await window.ccr.testProviderAccountConnector({
-        apiKey: connector.type === "http-json" ? usageApiKey : undefined,
+        apiKey: connector.type === "http-json" && connector.auth !== "usage-ledger" && connector.auth !== "none" ? usageApiKey : undefined,
         baseUrl: draft.baseUrl.trim(),
         connector,
         providerName: draft.name.trim()
@@ -3349,7 +3349,7 @@ function providerRawAccountTestConnector(
   }
   return {
     ...(connector as ProviderAccountHttpJsonConnectorConfig),
-    auth: connector.auth === "provider-api-key-raw" || connector.auth === "none" ? connector.auth : "provider-api-key",
+    auth: connector.auth === "provider-api-key-raw" || connector.auth === "usage-ledger" || connector.auth === "none" ? connector.auth : "provider-api-key",
     method: connector.method === "POST" ? "POST" : "GET",
     type: "http-json"
   };

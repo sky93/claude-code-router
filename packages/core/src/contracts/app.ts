@@ -285,7 +285,7 @@ export type ProviderCredentialConfig = {
   weight?: number;
 };
 
-export type ProviderAccountAuthMode = "provider-api-key" | "provider-api-key-raw" | "none";
+export type ProviderAccountAuthMode = "provider-api-key" | "provider-api-key-raw" | "usage-ledger" | "none";
 export type ProviderAccountConnectorSource = "standard" | "http-json" | "webcontent-json" | "plugin" | "local-estimate" | "merged" | "unsupported";
 export type ProviderAccountStatus = "ok" | "warning" | "critical" | "error" | "unsupported";
 export type ProviderAccountMeterKind = "balance" | "subscription" | "quota" | "time_window" | "tokens" | "requests";
